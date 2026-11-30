@@ -154,6 +154,60 @@ struct ReaderTrackerTests {
         #expect(vm.library.entry(for: title.id)?.status == .finished)
     }
 
+    @Test func loggingPositionAddsOnlyProgressSinceCurrentPage() {
+        let title = Title(
+            id: TitleID(source: .custom, value: "position-test"),
+            name: "Position Test", author: "Author", format: .print,
+            total: 500, cover: .color(hex: "#000000"))
+        let store = InMemoryStore(library: Library(
+            titles: [title],
+            entries: [LibraryEntry(titleID: title.id, status: .inProgress)],
+            sessions: [Session(titleID: title.id, date: .now, amount: 451)]))
+        let vm = LibraryViewModel(store: store)
+
+        let didLog = vm.logSession(atPosition: 475, for: title)
+
+        #expect(didLog)
+        #expect(vm.library.done(for: title.id) == 475)
+        #expect(vm.library.sessions(for: title.id).contains { $0.amount == 24 })
+    }
+
+    @Test func loggingPositionRejectsProgressBeyondBookOrBehindCurrentPage() {
+        let title = Title(
+            id: TitleID(source: .custom, value: "invalid-position-test"),
+            name: "Invalid Position Test", author: "Author", format: .print,
+            total: 500, cover: .color(hex: "#000000"))
+        let store = InMemoryStore(library: Library(
+            titles: [title],
+            entries: [LibraryEntry(titleID: title.id, status: .inProgress)],
+            sessions: [Session(titleID: title.id, date: .now, amount: 451)]))
+        let vm = LibraryViewModel(store: store)
+
+        #expect(!vm.logSession(atPosition: 450, for: title))
+        #expect(!vm.logSession(atPosition: 501, for: title))
+        #expect(vm.library.done(for: title.id) == 451)
+        #expect(vm.library.sessions(for: title.id).count == 1)
+    }
+
+    @Test func loggingAudiobookPositionCalculatesDeltaAndCapsAtDuration() {
+        let title = Title(
+            id: TitleID(source: .custom, value: "audio-position-test"),
+            name: "Audio Position Test", author: "Author", format: .audio,
+            total: 1_000, cover: .color(hex: "#000000"))
+        let store = InMemoryStore(library: Library(
+            titles: [title],
+            entries: [LibraryEntry(titleID: title.id, status: .inProgress)],
+            sessions: [Session(titleID: title.id, date: .now, amount: 600)]))
+        let vm = LibraryViewModel(store: store)
+
+        let didLog = vm.logSession(atPosition: 17, for: title)
+
+        #expect(didLog)
+        #expect(vm.library.done(for: title.id) == 1_000)
+        #expect(vm.library.sessions(for: title.id).contains { $0.amount == 400 })
+        #expect(vm.library.entry(for: title.id)?.status == .finished)
+    }
+
     @Test func removingSessionUpdatesProgressAndStatus() {
         let title = Title(
             id: TitleID(source: .custom, value: "remove-session"),

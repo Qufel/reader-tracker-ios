@@ -347,50 +347,137 @@ struct LogSessionView: View {
     let vm: LibraryViewModel
     @Environment(\.dismiss) private var dismiss
     @State private var date = Date()
-    @State private var amountText = ""
+    @State private var positionText = ""
+    @FocusState private var isPositionFocused: Bool
 
-    private var amount: Int? {
-        guard let amount = Int(amountText), amount > 0 else { return nil }
-        let total = title.format == .audio ? amount * 60 : amount
-        let capped = min(total, vm.remainingAmount(for: title))
-        return capped > 0 ? capped : nil
+    private var position: Int? {
+        guard let position = Int(positionText), position > 0 else { return nil }
+        return position
     }
 
-    private var remainingText: String {
-        let remaining = vm.remainingAmount(for: title)
+    private var maximumPosition: Int? {
+        guard title.total > 0 else { return nil }
+        let unit = title.format == .audio ? 60 : 1
+        return title.total / unit + (title.total % unit == 0 ? 0 : 1)
+    }
+
+    private func targetAmount(for position: Int) -> Int? {
+        guard title.format == .audio else { return position }
+        let (amount, overflow) = position.multipliedReportingOverflow(by: 60)
+        guard !overflow else { return nil }
+        return title.total > 0 ? min(amount, title.total) : amount
+    }
+
+    private var canSave: Bool {
+        guard let position else { return false }
+        let currentAmount = vm.library.done(for: title.id)
+        guard let targetAmount = targetAmount(for: position) else { return false }
+        return targetAmount > currentAmount && (title.total <= 0 || targetAmount <= title.total)
+    }
+
+    private var progressDescription: String {
+        let currentAmount = vm.library.done(for: title.id)
         if title.format == .print {
-            return "Maximum: \(remaining) pages remaining"
+            if title.total > 0 {
+                return "Currently at page \(currentAmount) of \(title.total)"
+            }
+            return "Currently at page \(currentAmount)"
         }
-        let minutes = remaining / 60
-        return "Maximum: \(minutes) minutes remaining"
+        let currentDuration = formattedDuration(currentAmount)
+        if title.total > 0 {
+            let maximumDuration = formattedDuration(title.total)
+            return "Currently at \(currentDuration) of \(maximumDuration)"
+        }
+        return "Currently at \(currentDuration)"
+    }
+
+    private func formattedDuration(_ seconds: Int) -> String {
+        let hours = seconds / 3_600
+        let minutes = seconds % 3_600 / 60
+        let remainingSeconds = seconds % 60
+        var parts: [String] = []
+        if hours > 0 { parts.append("\(hours)h") }
+        if minutes > 0 { parts.append("\(minutes)m") }
+        if remainingSeconds > 0 || parts.isEmpty { parts.append("\(remainingSeconds)s") }
+        return parts.joined(separator: " ")
+    }
+
+    private var positionPrompt: String {
+        title.format == .print ? "Current page" : "Current minute"
+    }
+
+    private var positionPlaceholder: String {
+        guard let maximumPosition else { return title.format == .print ? "Page" : "Minute" }
+        return "1–\(maximumPosition)"
+    }
+
+    private var validationMessage: String? {
+        guard let position else { return nil }
+        if !canSave {
+            if let maximumPosition, position > maximumPosition {
+                return "Enter a position no higher than \(maximumPosition)."
+            }
+            return "Enter a position beyond your current progress."
+        }
+        return nil
+    }
+
+    private var additionalProgressDescription: String? {
+        guard canSave, let position, let targetAmount = targetAmount(for: position) else { return nil }
+        let additionalAmount = targetAmount - vm.library.done(for: title.id)
+        if title.format == .print {
+            return "This session adds \(additionalAmount) pages."
+        }
+        return "This session adds \(formattedDuration(additionalAmount))."
     }
 
     var body: some View {
         NavigationStack {
             Form {
-                DatePicker("Date", selection: $date, displayedComponents: [.date])
-                TextField(title.format == .print ? "Pages read" : "Minutes listened",
-                          text: $amountText)
-                    .keyboardType(.numberPad)
-                Text(remainingText)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Section {
+                    LabeledContent("Progress", value: progressDescription)
+                    if let maximumPosition {
+                        LabeledContent("Maximum position", value: "\(maximumPosition) \(title.format == .print ? "pages" : "minutes")")
+                    }
+                }
+
+                Section("Session") {
+                    TextField(positionPrompt, text: $positionText, prompt: Text(positionPlaceholder))
+                        .keyboardType(.numberPad)
+                        .focused($isPositionFocused)
+                    if let validationMessage {
+                        Text(validationMessage)
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                    } else if let additionalProgressDescription {
+                        Text(additionalProgressDescription)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    DatePicker("Date", selection: $date, displayedComponents: [.date])
+                }
             }
             .navigationTitle("Log Reading Session")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
-                        if let amount {
-                            vm.logSession(title, amount: amount, date: date)
+                        if let position, vm.logSession(atPosition: position, for: title, date: date) {
                             dismiss()
                         }
                     }
-                    .disabled(amount == nil)
+                    .disabled(!canSave)
+                }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") { isPositionFocused = false }
                 }
             }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
         }
     }
 }

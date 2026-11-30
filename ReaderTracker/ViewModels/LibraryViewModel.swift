@@ -111,6 +111,28 @@ public final class LibraryViewModel {
         save()
     }
 
+    @discardableResult
+    public func logSession(atPosition position: Int, for title: Title, date: Date = .now) -> Bool {
+        guard position > 0 else { return false }
+
+        let currentAmount = library.done(for: title.id)
+        let requestedAmount: Int
+        if title.format == .audio {
+            let (minutesInSeconds, overflow) = position.multipliedReportingOverflow(by: 60)
+            guard !overflow else { return false }
+            requestedAmount = title.total > 0 ? min(minutesInSeconds, title.total) : minutesInSeconds
+        } else {
+            requestedAmount = position
+        }
+
+        guard requestedAmount > currentAmount,
+              title.total <= 0 || requestedAmount <= title.total
+        else { return false }
+
+        logSession(title, amount: requestedAmount - currentAmount, date: date)
+        return true
+    }
+
     public func remainingAmount(for title: Title) -> Int {
         guard title.total > 0 else { return Int.max }
         return max(title.total - library.done(for: title.id), 0)
