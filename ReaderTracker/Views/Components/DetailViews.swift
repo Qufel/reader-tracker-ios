@@ -422,6 +422,10 @@ struct ReadingSampleView: View {
             VStack(alignment: .leading, spacing: 16) {
                 Text(errorMessage)
                     .foregroundStyle(.secondary)
+                if let gutenbergSearchURL {
+                    Link("Open Project Gutenberg search", destination: gutenbergSearchURL)
+                        .font(.footnote.weight(.medium))
+                }
                 Button("Try Again") { retryCount += 1 }
                     .buttonStyle(.bordered)
             }
@@ -455,6 +459,16 @@ struct ReadingSampleView: View {
             }
             .frame(maxWidth: .infinity, minHeight: 220, alignment: .center)
         }
+    }
+
+    private var gutenbergSearchURL: URL? {
+        guard var components = URLComponents(string: "https://www.gutenberg.org/ebooks/search/") else {
+            return nil
+        }
+        components.queryItems = [
+            URLQueryItem(name: "query", value: "\(title.name) \(title.author)")
+        ]
+        return components.url
     }
 
     @MainActor

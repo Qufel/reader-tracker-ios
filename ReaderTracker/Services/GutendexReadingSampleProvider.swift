@@ -23,12 +23,14 @@ public struct ReadingSampleLookup: Equatable, Sendable {
 public struct GutendexReadingSampleProvider {
     public enum ProviderError: LocalizedError {
         case requestFailed
+        case timedOut
         case invalidResponse
         case noReadableText
 
         public var errorDescription: String? {
             switch self {
             case .requestFailed: "Could not reach Project Gutenberg."
+            case .timedOut: "Project Gutenberg took too long to respond. Check your connection and try again."
             case .invalidResponse: "Project Gutenberg returned an unexpected response."
             case .noReadableText: "The public-domain text could not be opened."
             }
@@ -66,12 +68,7 @@ public struct GutendexReadingSampleProvider {
             return ReadingSampleLookup(sample: nil, sourceURL: sourceURL)
         }
 
-        let textData = try await requestData(makeRequest(url: textURL))
-        guard let text = String(data: textData, encoding: .utf8) else {
-            throw ProviderError.noReadableText
-        }
-
-        let paragraphs = try Self.openingParagraphs(in: text)
+        let paragraphs = try await openingParagraphs(from: makeRequest(url: textURL))
         return ReadingSampleLookup(
             sample: ReadingSample(paragraphs: paragraphs, sourceURL: sourceURL),
             sourceURL: sourceURL
@@ -113,7 +110,7 @@ public struct GutendexReadingSampleProvider {
             (data, response) = try await session.data(for: request)
         } catch {
             if error is CancellationError { throw error }
-            throw ProviderError.requestFailed
+            throw networkError(for: error)
         }
         guard let http = response as? HTTPURLResponse else {
             throw ProviderError.invalidResponse
@@ -134,29 +131,70 @@ public struct GutendexReadingSampleProvider {
         }.flatMap { URL(string: $0.value) }
     }
 
-    private static func openingParagraphs(in text: String) throws -> [String] {
-        guard let start = text.range(of: "*** START OF") else {
+    private func openingParagraphs(from request: URLRequest) async throws -> [String] {
+        let bytes: URLSession.AsyncBytes
+        let response: URLResponse
+        do {
+            (bytes, response) = try await session.bytes(for: request)
+        } catch {
+            if error is CancellationError { throw error }
+            throw networkError(for: error)
+        }
+        guard let http = response as? HTTPURLResponse else {
+            throw ProviderError.invalidResponse
+        }
+        guard (200...299).contains(http.statusCode) else {
+            throw ProviderError.requestFailed
+        }
+
+        var hasStarted = false
+        var currentParagraph: [String] = []
+        var paragraphs: [String] = []
+
+        do {
+            for try await line in bytes.lines {
+                if !hasStarted {
+                    hasStarted = line.contains("*** START OF")
+                    continue
+                }
+
+                if line.contains("*** END OF") {
+                    if !currentParagraph.isEmpty {
+                        paragraphs.append(currentParagraph.joined(separator: " "))
+                    }
+                    break
+                }
+
+                let trimmedLine = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmedLine.isEmpty {
+                    if !currentParagraph.isEmpty {
+                        paragraphs.append(currentParagraph.joined(separator: " "))
+                        currentParagraph = []
+                        if paragraphs.count == 5 { break }
+                    }
+                } else {
+                    currentParagraph.append(trimmedLine)
+                }
+            }
+        } catch {
+            if error is CancellationError { throw error }
+            throw networkError(for: error)
+        }
+
+        if paragraphs.count < 5, !currentParagraph.isEmpty {
+            paragraphs.append(currentParagraph.joined(separator: " "))
+        }
+        guard hasStarted, !paragraphs.isEmpty else {
             throw ProviderError.noReadableText
         }
-        var body = String(text[start.upperBound...])
-        if let newline = body.firstIndex(of: "\n") {
-            body = String(body[body.index(after: newline)...])
-        }
-        if let end = body.range(of: "*** END OF") {
-            body = String(body[..<end.lowerBound])
-        }
+        return Array(paragraphs.prefix(5))
+    }
 
-        let normalizedLineEndings = body
-            .replacingOccurrences(of: "\r\n", with: "\n")
-            .replacingOccurrences(of: "\r", with: "\n")
-        let paragraphs = normalizedLineEndings
-            .components(separatedBy: "\n\n")
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-            .prefix(5)
-
-        guard !paragraphs.isEmpty else { throw ProviderError.noReadableText }
-        return Array(paragraphs)
+    private func networkError(for error: Error) -> ProviderError {
+        if let urlError = error as? URLError, urlError.code == .timedOut {
+            return .timedOut
+        }
+        return .requestFailed
     }
 
     private static func matches(title: String, candidate: String) -> Bool {
