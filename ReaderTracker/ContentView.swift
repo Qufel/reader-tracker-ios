@@ -9,7 +9,7 @@ struct ContentView: View {
                 LibraryView(vm: library)
             }
             
-            Tab("Search", systemImage: "magnifyingglass") {
+            Tab("Search", systemImage: "magnifyingglass", role: .search) {
                 SearchView(vm: library)
             }
             
@@ -21,6 +21,7 @@ struct ContentView: View {
                 SettingsView(vm: library)
             }
         }
+        .tabBarMinimizeBehavior(.onScrollDown)
         .tint(AppColors.primary)
         .preferredColorScheme(library.library.appearance == .dark ? .dark : (library.library.appearance == .light ? .light : nil))
         .alert(

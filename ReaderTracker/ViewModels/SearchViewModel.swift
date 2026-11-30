@@ -9,6 +9,8 @@ public final class SearchViewModel {
             guard oldValue != query else { return }
             results = []
             hasSearched = false
+            isSearching = false
+            errorMessage = nil
         }
     }
     public private(set) var results: [Title] = []
@@ -25,12 +27,25 @@ public final class SearchViewModel {
 
     public func search() async {
         let searchQuery = query
+        let normalizedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalizedQuery.isEmpty else {
+            results = []
+            isSearching = false
+            hasSearched = false
+            errorMessage = nil
+            return
+        }
+
         isSearching = true
         hasSearched = true
-        defer { isSearching = false }
+        defer {
+            if query == searchQuery {
+                isSearching = false
+            }
+        }
         errorMessage = nil
         do {
-            let found = try await provider.search(query: searchQuery)
+            let found = try await provider.search(query: normalizedQuery)
             guard query == searchQuery else { return }
             results = found
         } catch {

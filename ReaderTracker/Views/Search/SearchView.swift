@@ -3,7 +3,6 @@ import SwiftUI
 struct SearchView: View {
     let vm: LibraryViewModel
     @State private var searchVM: SearchViewModel
-    @State private var showingCustomEntry = false
 
     init(vm: LibraryViewModel) {
         self.vm = vm
@@ -13,12 +12,6 @@ struct SearchView: View {
     var body: some View {
         NavigationStack {
             List {
-                Section {
-                    Button { showingCustomEntry = true } label: {
-                        Label("Add a custom entry", systemImage: "plus.circle.fill")
-                    }
-                }
-
                 if let errorMessage = searchVM.errorMessage {
                     Section {
                         MockEmptyState(icon: "exclamationmark.triangle", title: "Search unavailable",
@@ -34,44 +27,35 @@ struct SearchView: View {
                     }
                 } else if searchVM.results.isEmpty {
                     if searchVM.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        if !vm.library.recentTitles.isEmpty {
+                        if vm.library.recentTitles.isEmpty {
+                            ContentUnavailableView(
+                                "Search the catalog",
+                                systemImage: "books.vertical",
+                                description: Text("Find books by title or author in Open Library.")
+                            )
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(Color.clear)
+                        } else {
                             Section("Recently Viewed") {
                                 ForEach(vm.library.recentTitles) { title in
                                     NavigationLink(value: title) {
-                                        HStack(spacing: 12) {
-                                            CoverView(cover: title.cover).frame(width: 50)
-                                            VStack(alignment: .leading, spacing: 4) {
-                                                Text(title.name).font(.headline)
-                                                Text(title.author).font(.caption).foregroundStyle(.secondary)
-                                                Text(title.format == .print ? "Book" : "Audiobook")
-                                                    .font(.caption2).foregroundStyle(.secondary)
-                                            }
-                                        }
-                                        .padding(.vertical, 4)
+                                        SearchResultRow(title: title)
                                     }
                                 }
                             }
                         }
                     } else if searchVM.hasSearched {
                         Section {
-                            MockEmptyState(icon: "magnifyingglass", title: "No Results",
-                                           message: "Try a title or author name.")
+                            ContentUnavailableView.search(text: searchVM.query)
+                                .listRowSeparator(.hidden)
+                                .listRowBackground(Color.clear)
                         }
                     }
                 } else {
-                    Section(searchVM.query.isEmpty ? "Discover" : "Results") {
+                    Section("Results") {
                         ForEach(searchVM.results) { title in
                             NavigationLink(value: title) {
-                                HStack(spacing: 12) {
-                                    CoverView(cover: title.cover).frame(width: 50)
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(title.name).font(.headline)
-                                        Text(title.author).font(.caption).foregroundStyle(.secondary)
-                                        Text(title.format == .print ? "Book" : "Audiobook")
-                                            .font(.caption2).foregroundStyle(.secondary)
-                                    }
-                                }
-                                .padding(.vertical, 4)
+                                SearchResultRow(title: title)
                             }
                         }
                     }
@@ -81,17 +65,35 @@ struct SearchView: View {
             .navigationTitle("Search")
             .searchable(text: $searchVM.query, prompt: "Titles or authors")
             .task(id: searchVM.query) {
-                try? await Task.sleep(for: .milliseconds(500))
+                guard !searchVM.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(350))
+                guard !Task.isCancelled else { return }
                 await searchVM.search()
             }
             .navigationDestination(for: Title.self) { title in
                 TitleDetailView(title: title, vm: vm)
                     .onAppear { vm.recordRecentSearchSelection(title) }
             }
-            .sheet(isPresented: $showingCustomEntry) {
-                CustomEntryView(vm: vm)
+        }
+    }
+}
+
+private struct SearchResultRow: View {
+    let title: Title
+
+    var body: some View {
+        HStack(spacing: 12) {
+            CoverView(cover: title.cover).frame(width: 50)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title.name).font(.headline)
+                Text(title.author).font(.caption).foregroundStyle(.secondary)
+                Text(title.format == .print ? "Book" : "Audiobook")
+                    .font(.caption2).foregroundStyle(.secondary)
             }
         }
+        .padding(.vertical, 4)
     }
 }
 
