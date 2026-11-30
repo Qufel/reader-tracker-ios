@@ -111,8 +111,8 @@ struct TitleDetailView: View {
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 5)
                                 .background(themeColor.opacity(0.12), in: Capsule())
-                            if vm.library.entry(for: title.id)?.status == .finished {
-                                StatusBadge(status: .finished)
+                            if let status = vm.library.entry(for: title.id)?.status {
+                                StatusBadge(status: status)
                             }
                         }
                         Text(title.format == .print ? "\(title.total) Pages" : "\(title.total / 60) Minutes")
@@ -348,6 +348,7 @@ struct LogSessionView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var date = Date()
     @State private var positionText = ""
+    @State private var isDismissing = false
     @FocusState private var isPositionFocused: Bool
 
     private var position: Int? {
@@ -370,36 +371,10 @@ struct LogSessionView: View {
 
     private var canSave: Bool {
         guard let position else { return false }
+        if let maximumPosition, position > maximumPosition { return false }
         let currentAmount = vm.library.done(for: title.id)
         guard let targetAmount = targetAmount(for: position) else { return false }
         return targetAmount > currentAmount && (title.total <= 0 || targetAmount <= title.total)
-    }
-
-    private var progressDescription: String {
-        let currentAmount = vm.library.done(for: title.id)
-        if title.format == .print {
-            if title.total > 0 {
-                return "Currently at page \(currentAmount) of \(title.total)"
-            }
-            return "Currently at page \(currentAmount)"
-        }
-        let currentDuration = formattedDuration(currentAmount)
-        if title.total > 0 {
-            let maximumDuration = formattedDuration(title.total)
-            return "Currently at \(currentDuration) of \(maximumDuration)"
-        }
-        return "Currently at \(currentDuration)"
-    }
-
-    private func formattedDuration(_ seconds: Int) -> String {
-        let hours = seconds / 3_600
-        let minutes = seconds % 3_600 / 60
-        let remainingSeconds = seconds % 60
-        var parts: [String] = []
-        if hours > 0 { parts.append("\(hours)h") }
-        if minutes > 0 { parts.append("\(minutes)m") }
-        if remainingSeconds > 0 || parts.isEmpty { parts.append("\(remainingSeconds)s") }
-        return parts.joined(separator: " ")
     }
 
     private var positionPrompt: String {
@@ -407,11 +382,11 @@ struct LogSessionView: View {
     }
 
     private var positionPlaceholder: String {
-        guard let maximumPosition else { return title.format == .print ? "Page" : "Minute" }
-        return "1–\(maximumPosition)"
+        title.format == .print ? "Page" : "Minute"
     }
 
     private var validationMessage: String? {
+        guard !isDismissing else { return nil }
         guard let position else { return nil }
         if !canSave {
             if let maximumPosition, position > maximumPosition {
@@ -422,25 +397,9 @@ struct LogSessionView: View {
         return nil
     }
 
-    private var additionalProgressDescription: String? {
-        guard canSave, let position, let targetAmount = targetAmount(for: position) else { return nil }
-        let additionalAmount = targetAmount - vm.library.done(for: title.id)
-        if title.format == .print {
-            return "This session adds \(additionalAmount) pages."
-        }
-        return "This session adds \(formattedDuration(additionalAmount))."
-    }
-
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    LabeledContent("Progress", value: progressDescription)
-                    if let maximumPosition {
-                        LabeledContent("Maximum position", value: "\(maximumPosition) \(title.format == .print ? "pages" : "minutes")")
-                    }
-                }
-
                 Section("Session") {
                     TextField(positionPrompt, text: $positionText, prompt: Text(positionPlaceholder))
                         .keyboardType(.numberPad)
@@ -449,10 +408,6 @@ struct LogSessionView: View {
                         Text(validationMessage)
                             .font(.footnote)
                             .foregroundStyle(.red)
-                    } else if let additionalProgressDescription {
-                        Text(additionalProgressDescription)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
                     }
                     DatePicker("Date", selection: $date, displayedComponents: [.date])
                 }
@@ -465,9 +420,13 @@ struct LogSessionView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
-                        if let position, vm.logSession(atPosition: position, for: title, date: date) {
-                            dismiss()
+                        guard let position else { return }
+                        isDismissing = true
+                        guard vm.logSession(atPosition: position, for: title, date: date) else {
+                            isDismissing = false
+                            return
                         }
+                        dismiss()
                     }
                     .disabled(!canSave)
                 }
