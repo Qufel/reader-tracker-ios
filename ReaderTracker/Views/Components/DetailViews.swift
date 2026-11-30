@@ -104,14 +104,16 @@ struct TitleDetailView: View {
                                 Text(String(format: " %.1f", rating)).font(.caption)
                             }
                         }
-                        Text(title.format == .print ? "Book" : "Audiobook")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(themeColor)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(themeColor.opacity(0.12), in: Capsule())
-                        if vm.library.entry(for: title.id)?.status == .finished {
-                            StatusBadge(status: .finished)
+                        HStack(spacing: 6) {
+                            Text(title.format == .print ? "Book" : "Audiobook")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(themeColor)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(themeColor.opacity(0.12), in: Capsule())
+                            if vm.library.entry(for: title.id)?.status == .finished {
+                                StatusBadge(status: .finished)
+                            }
                         }
                         Text(title.format == .print ? "\(title.total) Pages" : "\(title.total / 60) Minutes")
                             .font(.caption)
@@ -124,74 +126,47 @@ struct TitleDetailView: View {
                     ExpandableDescription(text: summary)
                 }
 
-                HStack(spacing: 8) {
-                    Button(title.format == .print ? "Read Sample" : "Listen to Sample") {
-                        if title.format == .print { showingReadingSample = true } else { showingAudioSample = true }
-                    }
-                        .frame(maxWidth: .infinity)
-                        .buttonStyle(.bordered)
-                        .tint(themeColor)
-                    Button("Watch Trailer") { showingTrailer = true }
-                        .frame(maxWidth: .infinity)
-                        .buttonStyle(.bordered)
-                        .tint(themeColor)
-                }
-
                 if let entry = vm.library.entry(for: title.id) {
                     if entry.status == .inProgress || entry.status == .finished {
                         ProgressCard(title: title, vm: vm)
                     }
 
                     if vm.library.isRemovedFromLibrary(title.id) {
-                        Button("Add Back to Library") {
+                        primaryAction("Add Back to Library", icon: "tray.and.arrow.up") {
                             vm.restoreToLibrary(title.id)
                         }
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 52)
-                        .font(.headline)
-                        .foregroundStyle(.white)
-                        .background(themeColor, in: RoundedRectangle(cornerRadius: 16))
                     } else if entry.status == .inProgress {
                         VStack(spacing: 10) {
-                            Button("Log Reading Session") { showingLogSession = true }
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 52)
-                                .font(.headline)
-                                .foregroundStyle(.white)
-                                .background(themeColor, in: RoundedRectangle(cornerRadius: 16))
-                            Button("Mark Finished") { detailVM.markFinished() }
-                                .frame(maxWidth: .infinity)
-                                .buttonStyle(.bordered)
-                                .tint(themeColor)
+                            primaryAction("Log Reading Session", icon: "plus.circle") {
+                                showingLogSession = true
+                            }
+                            Button("Mark Finished", systemImage: "checkmark") {
+                                detailVM.markFinished()
+                            }
+                            .frame(maxWidth: .infinity)
+                            .buttonStyle(.bordered)
+                            .tint(themeColor)
                         }
                     } else if entry.status == .want {
-                        Button("Start Reading") { detailVM.startReading() }
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 52)
-                            .font(.headline)
-                            .foregroundStyle(.white)
-                            .background(themeColor, in: RoundedRectangle(cornerRadius: 16))
+                        primaryAction("Start Reading", icon: "book") {
+                            detailVM.startReading()
+                        }
                     }
 
+                    mediaActions
                     SessionList(title: title, vm: vm)
                     NotesEditor(title: title, vm: vm, entry: entry)
                 } else {
-                    VStack(spacing: 10) {
-                        Button("Add to Want") {
-                            detailVM.addToLibrary()
-                        }
-                        .frame(maxWidth: .infinity)
-                        .buttonStyle(.bordered)
-                        .tint(themeColor)
-                        Button("Start Reading") {
-                            vm.addTitle(title, status: .inProgress)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 52)
-                        .font(.headline)
-                        .foregroundStyle(.white)
-                        .background(themeColor, in: RoundedRectangle(cornerRadius: 16))
+                    primaryAction("Start Reading", icon: "book") {
+                        vm.addTitle(title, status: .inProgress)
                     }
+                    Button("Add to Want", systemImage: "bookmark") {
+                        detailVM.addToLibrary()
+                    }
+                    .frame(maxWidth: .infinity)
+                    .buttonStyle(.bordered)
+                    .tint(themeColor)
+                    mediaActions
                     NotesEditor(title: title, vm: vm, entry: nil)
                 }
 
@@ -225,6 +200,49 @@ struct TitleDetailView: View {
         }
         .sheet(isPresented: $showingLogSession) {
             LogSessionView(title: title, vm: vm)
+        }
+    }
+
+    private func primaryAction(
+        _ title: String,
+        icon: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon)
+                .font(.headline)
+                .frame(maxWidth: .infinity)
+                .frame(height: 52)
+                .foregroundStyle(.white)
+                .background(themeColor, in: RoundedRectangle(cornerRadius: 16))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var mediaActions: some View {
+        HStack(spacing: 8) {
+            Button {
+                if title.format == .print {
+                    showingReadingSample = true
+                } else {
+                    showingAudioSample = true
+                }
+            } label: {
+                Label(title.format == .print ? "Read Sample" : "Listen",
+                      systemImage: title.format == .print ? "book" : "headphones")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .tint(themeColor)
+
+            Button {
+                showingTrailer = true
+            } label: {
+                Label("Trailer", systemImage: "play.rectangle")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .tint(themeColor)
         }
     }
 }

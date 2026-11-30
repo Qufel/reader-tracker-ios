@@ -20,7 +20,7 @@ struct LibraryView: View {
                                 NavigationLink(value: card.id) {
                                     EntryCardView(state: card)
                                 }
-                                .listRowInsets(EdgeInsets())
+                                .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
                                 .listRowSeparator(.hidden)
                                 .listRowBackground(Color.clear)
                                 .swipeActions(edge: .trailing) {
@@ -38,7 +38,7 @@ struct LibraryView: View {
                                 NavigationLink(value: card.id) {
                                     EntryCardView(state: card)
                                 }
-                                .listRowInsets(EdgeInsets())
+                                .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
                                 .listRowSeparator(.hidden)
                                 .listRowBackground(Color.clear)
                                 .swipeActions(edge: .trailing) {
@@ -52,6 +52,7 @@ struct LibraryView: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .listRowSpacing(8)
             .navigationTitle("Library")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
