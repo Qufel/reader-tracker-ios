@@ -391,22 +391,85 @@ struct LogSessionView: View {
 struct ReadingSampleView: View {
     let title: Title
     @Environment(\.dismiss) private var dismiss
+    @State private var lookup: ReadingSampleLookup?
+    @State private var isLoading = true
+    @State private var errorMessage: String?
+    @State private var retryCount = 0
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                Text("Excerpt from \(title.name)")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.bottom, 8)
-                Text("The opening page is a quiet invitation into the story. Turn the page, follow the characters, and discover where the first chapter leads.")
-                    .font(.body)
-                    .lineSpacing(6)
+                content
+                    .frame(maxWidth: 620, alignment: .leading)
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 28)
             }
-            .padding()
             .navigationTitle("Reading Sample")
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
+            .task(id: retryCount) { await loadSample() }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
         }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if isLoading {
+            ProgressView("Finding a public-domain sample…")
+                .frame(maxWidth: .infinity, minHeight: 220)
+        } else if let errorMessage {
+            VStack(alignment: .leading, spacing: 16) {
+                Text(errorMessage)
+                    .foregroundStyle(.secondary)
+                Button("Try Again") { retryCount += 1 }
+                    .buttonStyle(.bordered)
+            }
+            .frame(maxWidth: .infinity, minHeight: 220, alignment: .center)
+        } else if let lookup, let sample = lookup.sample {
+            VStack(alignment: .leading, spacing: 18) {
+                Text(title.name)
+                    .font(.title2.weight(.semibold))
+                Text(title.author)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .padding(.top, -12)
+
+                ForEach(Array(sample.paragraphs.enumerated()), id: \.offset) { _, paragraph in
+                    Text(paragraph)
+                        .font(.system(.body, design: .serif))
+                        .lineSpacing(7)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Link("Read more at Project Gutenberg", destination: sample.sourceURL)
+                    .font(.footnote.weight(.medium))
+                    .padding(.top, 8)
+            }
+        } else if let lookup {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("No verified public-domain full text was found for this book.")
+                    .font(.body)
+                Link("Search Project Gutenberg", destination: lookup.sourceURL)
+                    .font(.footnote.weight(.medium))
+            }
+            .frame(maxWidth: .infinity, minHeight: 220, alignment: .center)
+        }
+    }
+
+    @MainActor
+    private func loadSample() async {
+        isLoading = true
+        lookup = nil
+        errorMessage = nil
+        do {
+            lookup = try await GutendexReadingSampleProvider().lookup(for: title)
+        } catch is CancellationError {
+            return
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+        isLoading = false
     }
 }
 
