@@ -110,6 +110,9 @@ struct TitleDetailView: View {
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5)
                             .background(themeColor.opacity(0.12), in: Capsule())
+                        if vm.library.entry(for: title.id)?.status == .finished {
+                            StatusBadge(status: .finished)
+                        }
                         Text(title.format == .print ? "\(title.total) Pages" : "\(title.total / 60) Minutes")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -135,17 +138,31 @@ struct TitleDetailView: View {
                 }
 
                 if let entry = vm.library.entry(for: title.id) {
-                    statusSegment(entry.status)
-
                     if entry.status == .inProgress || entry.status == .finished {
                         ProgressCard(title: title, vm: vm)
-                        if entry.status == .inProgress {
+                    }
+
+                    if vm.library.isRemovedFromLibrary(title.id) {
+                        Button("Add Back to Library") {
+                            vm.restoreToLibrary(title.id)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 52)
+                        .font(.headline)
+                        .foregroundStyle(.white)
+                        .background(themeColor, in: RoundedRectangle(cornerRadius: 16))
+                    } else if entry.status == .inProgress {
+                        VStack(spacing: 10) {
                             Button("Log Reading Session") { showingLogSession = true }
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 52)
                                 .font(.headline)
                                 .foregroundStyle(.white)
                                 .background(themeColor, in: RoundedRectangle(cornerRadius: 16))
+                            Button("Mark Finished") { detailVM.markFinished() }
+                                .frame(maxWidth: .infinity)
+                                .buttonStyle(.bordered)
+                                .tint(themeColor)
                         }
                     } else if entry.status == .want {
                         Button("Start Reading") { detailVM.startReading() }
@@ -159,16 +176,22 @@ struct TitleDetailView: View {
                     SessionList(title: title, vm: vm)
                     NotesEditor(title: title, vm: vm, entry: entry)
                 } else {
-                    statusSegment(nil)
-                    Button("Start Reading") {
-                        detailVM.addToLibrary()
-                        detailVM.startReading()
-                    }
+                    VStack(spacing: 10) {
+                        Button("Add to Want") {
+                            detailVM.addToLibrary()
+                        }
+                        .frame(maxWidth: .infinity)
+                        .buttonStyle(.bordered)
+                        .tint(themeColor)
+                        Button("Start Reading") {
+                            vm.addTitle(title, status: .inProgress)
+                        }
                         .frame(maxWidth: .infinity)
                         .frame(height: 52)
                         .font(.headline)
                         .foregroundStyle(.white)
                         .background(themeColor, in: RoundedRectangle(cornerRadius: 16))
+                    }
                     NotesEditor(title: title, vm: vm, entry: nil)
                 }
 
@@ -202,40 +225,6 @@ struct TitleDetailView: View {
         }
         .sheet(isPresented: $showingLogSession) {
             LogSessionView(title: title, vm: vm)
-        }
-    }
-}
-
-extension TitleDetailView {
-    func statusSegment(_ status: ProgressStatus?) -> some View {
-        HStack(spacing: 0) {
-            segment("Want", selected: status == .want) { selectStatus(.want) }
-            segment("Reading", selected: status == .inProgress) { selectStatus(.inProgress) }
-            segment("Finished", selected: status == .finished) { selectStatus(.finished) }
-        }
-        .background(Color(.systemGray5), in: RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color(.systemGray4), lineWidth: 0.5))
-        .frame(height: 48)
-    }
-
-    private func segment(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.primary)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(selected ? .white : .clear, in: RoundedRectangle(cornerRadius: 10))
-                .shadow(color: selected ? .black.opacity(0.08) : .clear, radius: 2, y: 1)
-                .padding(4)
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func selectStatus(_ status: ProgressStatus) {
-        if vm.library.entry(for: title.id) == nil {
-            vm.addTitle(title, status: status)
-        } else {
-            vm.setStatus(title.id, to: status)
         }
     }
 }

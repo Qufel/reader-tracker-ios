@@ -173,6 +173,32 @@ struct ReaderTrackerTests {
         #expect(vm.library.sessions(for: title.id).count == 1)
     }
 
+    @Test func removingTitleFromLibraryPreservesEntryAndSessions() {
+        let title = Title(
+            id: TitleID(source: .openLibrary, value: "remove-from-library"),
+            name: "Saved Title", author: "Author", format: .print,
+            total: 500, cover: .color(hex: "#0F6B5C"))
+        let session = Session(titleID: title.id, date: .now, amount: 125)
+        let store = InMemoryStore(library: Library(
+            titles: [title],
+            entries: [LibraryEntry(titleID: title.id, status: .inProgress)],
+            sessions: [session]))
+        let vm = LibraryViewModel(store: store)
+
+        vm.removeFromLibrary(title.id)
+
+        #expect(vm.library.isRemovedFromLibrary(title.id))
+        #expect(vm.library.entry(for: title.id)?.status == .inProgress)
+        #expect(vm.library.sessions(for: title.id) == [session])
+        #expect(vm.isEmpty)
+
+        vm.restoreToLibrary(title.id)
+
+        #expect(!vm.library.isRemovedFromLibrary(title.id))
+        #expect(vm.currentlyReading.count == 1)
+        #expect(vm.library.done(for: title.id) == 125)
+    }
+
     @Test func recentSearchSelectionMovesToFrontAndLimitsTen() {
         let store = InMemoryStore()
         let vm = LibraryViewModel(store: store)

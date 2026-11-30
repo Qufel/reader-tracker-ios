@@ -39,7 +39,7 @@ public final class LibraryViewModel {
 
     private func cards(where match: (ProgressStatus) -> Bool) -> [EntryCardState] {
         library.entries
-            .filter { match($0.status) }
+            .filter { match($0.status) && !library.isRemovedFromLibrary($0.titleID) }
             .compactMap { entry in
                 guard let title = library.titles.first(where: { $0.id == entry.titleID })
                 else { return nil }
@@ -55,6 +55,7 @@ public final class LibraryViewModel {
     }
 
     public func addTitle(_ title: Title, status: ProgressStatus = .want) {
+        library.removedTitleIDs.removeAll { $0 == title.id }
         if !library.titles.contains(where: { $0.id == title.id }) {
             library.titles.append(title)
         }
@@ -66,7 +67,11 @@ public final class LibraryViewModel {
     }
 
     public func addCustom(title: Title, status: ProgressStatus = .want) {
-        guard !library.titles.contains(where: { $0.id == title.id }) else { return }
+        if library.titles.contains(where: { $0.id == title.id }) {
+            library.removedTitleIDs.removeAll { $0 == title.id }
+            save()
+            return
+        }
         library.titles.append(title)
         var entry = LibraryEntry(titleID: title.id, status: status,
                                  startedAt: status == .want ? nil : Date())
@@ -87,6 +92,7 @@ public final class LibraryViewModel {
         let remaining = remainingAmount(for: title)
         guard remaining > 0 else { return }
         let loggedAmount = min(amount, remaining)
+        library.removedTitleIDs.removeAll { $0 == id }
 
         if !library.titles.contains(where: { $0.id == id }) {
             library.titles.append(title)
@@ -132,6 +138,20 @@ public final class LibraryViewModel {
     public func updateNotes(_ id: TitleID, notes: String) {
         guard let index = library.entries.firstIndex(where: { $0.titleID == id }) else { return }
         library.entries[index].notes = notes
+        save()
+    }
+
+    public func removeFromLibrary(_ id: TitleID) {
+        guard library.entry(for: id) != nil,
+              !library.isRemovedFromLibrary(id)
+        else { return }
+        library.removedTitleIDs.append(id)
+        save()
+    }
+
+    public func restoreToLibrary(_ id: TitleID) {
+        guard library.isRemovedFromLibrary(id) else { return }
+        library.removedTitleIDs.removeAll { $0 == id }
         save()
     }
 

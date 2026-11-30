@@ -5,17 +5,19 @@ public struct Library: Codable, Equatable, Sendable {
     public var sessions: [Session]
     public var appearance: Appearance
     public var recentTitles: [Title]
+    public var removedTitleIDs: [TitleID]
 
     public init(titles: [Title] = [], entries: [LibraryEntry] = [],
                 sessions: [Session] = [], appearance: Appearance = .system,
-                recentTitles: [Title] = []) {
+                recentTitles: [Title] = [], removedTitleIDs: [TitleID] = []) {
         self.titles = titles; self.entries = entries
         self.sessions = sessions; self.appearance = appearance
         self.recentTitles = recentTitles
+        self.removedTitleIDs = removedTitleIDs
     }
 
     private enum CodingKeys: String, CodingKey {
-        case titles, entries, sessions, appearance, recentTitles
+        case titles, entries, sessions, appearance, recentTitles, removedTitleIDs
     }
 
     public init(from decoder: Decoder) throws {
@@ -25,6 +27,7 @@ public struct Library: Codable, Equatable, Sendable {
         sessions = try container.decode([Session].self, forKey: .sessions)
         appearance = try container.decodeIfPresent(Appearance.self, forKey: .appearance) ?? .system
         recentTitles = try container.decodeIfPresent([Title].self, forKey: .recentTitles) ?? []
+        removedTitleIDs = try container.decodeIfPresent([TitleID].self, forKey: .removedTitleIDs) ?? []
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -34,10 +37,15 @@ public struct Library: Codable, Equatable, Sendable {
         try container.encode(sessions, forKey: .sessions)
         try container.encode(appearance, forKey: .appearance)
         try container.encode(recentTitles, forKey: .recentTitles)
+        try container.encode(removedTitleIDs, forKey: .removedTitleIDs)
     }
 
     public func entry(for id: TitleID) -> LibraryEntry? {
         entries.first { $0.titleID == id }
+    }
+
+    public func isRemovedFromLibrary(_ id: TitleID) -> Bool {
+        removedTitleIDs.contains(id)
     }
 
     public func sessions(for id: TitleID) -> [Session] {
