@@ -9,16 +9,16 @@ struct ContentView: View {
                 LibraryView(vm: library)
             }
             
-            Tab("Search", systemImage: "magnifyingglass", role: .search) {
-                SearchView(vm: library)
-            }
-            
             Tab("Stats", systemImage: "chart.bar") {
                 StatsView(vm: library)
             }
             
             Tab("Settings", systemImage: "gearshape") {
                 SettingsView(vm: library)
+            }
+
+            Tab(role: .search) {
+                SearchView(vm: library)
             }
         }
         .tabBarMinimizeBehavior(.onScrollDown)

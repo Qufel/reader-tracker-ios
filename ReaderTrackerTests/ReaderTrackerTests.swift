@@ -273,6 +273,19 @@ struct ReaderTrackerTests {
         #expect(vm.library.recentTitles.first == first)
     }
 
+    @Test func recentSearchesMoveToFrontAndLimitTen() {
+        let vm = LibraryViewModel(store: InMemoryStore())
+
+        for index in 1...11 {
+            vm.recordRecentSearch("Query \(index)")
+        }
+        vm.recordRecentSearch("  query 5 ")
+
+        #expect(vm.library.recentSearches.count == 10)
+        #expect(vm.library.recentSearches.first == "query 5")
+        #expect(!vm.library.recentSearches.contains("Query 1"))
+    }
+
     @Test func deletingCustomEntryRemovesAllRelatedData() {
         let title = Title(
             id: TitleID(source: .custom, value: "delete-test"),

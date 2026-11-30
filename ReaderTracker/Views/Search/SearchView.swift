@@ -63,7 +63,6 @@ struct SearchView: View {
             }
             .listStyle(.insetGrouped)
             .navigationTitle("Search")
-            .searchable(text: $searchVM.query, prompt: "Titles or authors")
             .task(id: searchVM.query) {
                 guard !searchVM.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                     return
@@ -74,8 +73,24 @@ struct SearchView: View {
             }
             .navigationDestination(for: Title.self) { title in
                 TitleDetailView(title: title, vm: vm)
-                    .onAppear { vm.recordRecentSearchSelection(title) }
+                    .onAppear {
+                        vm.recordRecentSearch(searchVM.query)
+                        vm.recordRecentSearchSelection(title)
+                    }
             }
+        }
+        .searchable(text: $searchVM.query, prompt: "Titles or authors") {
+            if searchVM.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               !vm.library.recentSearches.isEmpty {
+                Section("Recent Searches") {
+                    ForEach(vm.library.recentSearches, id: \.self) { query in
+                        Text(query).searchCompletion(query)
+                    }
+                }
+            }
+        }
+        .onSubmit(of: .search) {
+            vm.recordRecentSearch(searchVM.query)
         }
     }
 }

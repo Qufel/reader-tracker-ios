@@ -199,6 +199,17 @@ public final class LibraryViewModel {
         save()
     }
 
+    public func recordRecentSearch(_ query: String) {
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return }
+        library.recentSearches.removeAll { $0.localizedCaseInsensitiveCompare(query) == .orderedSame }
+        library.recentSearches.insert(query, at: 0)
+        if library.recentSearches.count > 10 {
+            library.recentSearches = Array(library.recentSearches.prefix(10))
+        }
+        save()
+    }
+
     public func setAppearance(_ appearance: Appearance) {
         library.appearance = appearance
         save()

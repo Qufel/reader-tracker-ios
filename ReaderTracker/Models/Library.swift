@@ -5,19 +5,22 @@ public struct Library: Codable, Equatable, Sendable {
     public var sessions: [Session]
     public var appearance: Appearance
     public var recentTitles: [Title]
+    public var recentSearches: [String]
     public var removedTitleIDs: [TitleID]
 
     public init(titles: [Title] = [], entries: [LibraryEntry] = [],
                 sessions: [Session] = [], appearance: Appearance = .system,
-                recentTitles: [Title] = [], removedTitleIDs: [TitleID] = []) {
+                recentTitles: [Title] = [], recentSearches: [String] = [],
+                removedTitleIDs: [TitleID] = []) {
         self.titles = titles; self.entries = entries
         self.sessions = sessions; self.appearance = appearance
         self.recentTitles = recentTitles
+        self.recentSearches = recentSearches
         self.removedTitleIDs = removedTitleIDs
     }
 
     private enum CodingKeys: String, CodingKey {
-        case titles, entries, sessions, appearance, recentTitles, removedTitleIDs
+        case titles, entries, sessions, appearance, recentTitles, recentSearches, removedTitleIDs
     }
 
     public init(from decoder: Decoder) throws {
@@ -27,6 +30,7 @@ public struct Library: Codable, Equatable, Sendable {
         sessions = try container.decode([Session].self, forKey: .sessions)
         appearance = try container.decodeIfPresent(Appearance.self, forKey: .appearance) ?? .system
         recentTitles = try container.decodeIfPresent([Title].self, forKey: .recentTitles) ?? []
+        recentSearches = try container.decodeIfPresent([String].self, forKey: .recentSearches) ?? []
         removedTitleIDs = try container.decodeIfPresent([TitleID].self, forKey: .removedTitleIDs) ?? []
     }
 
@@ -37,6 +41,7 @@ public struct Library: Codable, Equatable, Sendable {
         try container.encode(sessions, forKey: .sessions)
         try container.encode(appearance, forKey: .appearance)
         try container.encode(recentTitles, forKey: .recentTitles)
+        try container.encode(recentSearches, forKey: .recentSearches)
         try container.encode(removedTitleIDs, forKey: .removedTitleIDs)
     }
 
