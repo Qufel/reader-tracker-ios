@@ -37,7 +37,7 @@ public struct OpenLibrarySearchProvider: TitleSearchProvider {
         var components = URLComponents(string: "https://openlibrary.org/search.json")
         components?.queryItems = [
             URLQueryItem(name: "q", value: normalized),
-            URLQueryItem(name: "fields", value: "key,title,author_name,first_publish_year,number_of_pages_median,cover_i,subject,ratings_average,first_sentence"),
+            URLQueryItem(name: "fields", value: "key,title,author_name,first_publish_year,number_of_pages_median,cover_i,subject,ratings_average,first_sentence,ia,isbn"),
             URLQueryItem(name: "limit", value: "30")
         ]
 
@@ -119,7 +119,9 @@ public struct OpenLibrarySearchProvider: TitleSearchProvider {
                 total: document.pageCount ?? 0,
                 summary: summary,
                 rating: document.rating,
-                cover: cover
+                cover: cover,
+                internetArchiveIdentifiers: document.internetArchiveIdentifiers,
+                isbn: document.isbn
             )
         }
 
@@ -141,6 +143,8 @@ private struct OpenLibraryDocument: Decodable {
     let coverID: Int?
     let rating: Double?
     let firstSentence: [String]?
+    let internetArchiveIdentifiers: [String]?
+    let isbn: [String]?
 
     enum CodingKeys: String, CodingKey {
         case key
@@ -151,5 +155,7 @@ private struct OpenLibraryDocument: Decodable {
         case coverID = "cover_i"
         case rating = "ratings_average"
         case firstSentence = "first_sentence"
+        case internetArchiveIdentifiers = "ia"
+        case isbn
     }
 }

@@ -99,6 +99,167 @@ private final class MockGutendexURLProtocol: URLProtocol, @unchecked Sendable {
     override func stopLoading() {}
 }
 
+private final class MockAudiobookSearchURLProtocol: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let body: Data
+        switch request.url?.host {
+        case "openlibrary.org":
+            body = Data(
+                """
+                {"docs":[{
+                  "key":"/works/OL700001W",
+                  "title":"Audiobook Search Sample",
+                  "author_name":["Sample Writer"],
+                  "first_publish_year":2020,
+                  "number_of_pages_median":200,
+                  "cover_i":123
+                }]}
+                """.utf8
+            )
+        case "archive.org":
+            body = Data(#"{"response":{"docs":[]}}"#.utf8)
+        case "itunes.apple.com":
+            body = Data(
+                """
+                {"resultCount":1,"results":[{
+                  "trackId":700001,
+                  "trackName":"Audiobook Search Sample",
+                  "artistName":"Sample Writer",
+                  "artworkUrl100":"https://example.com/cover.jpg",
+                  "previewUrl":"https://audio.example.com/preview.m4a",
+                  "trackTimeMillis":180000
+                }]}
+                """.utf8
+            )
+        default:
+            body = Data()
+        }
+        guard let url = request.url,
+              let response = HTTPURLResponse(url: url, statusCode: 200,
+                                             httpVersion: nil, headerFields: nil) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            return
+        }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: body)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+}
+
+private final class MockAudiobookShortcutURLProtocol: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let body: Data
+        if request.url?.host == "openlibrary.org" {
+            body = Data(
+                """
+                {"docs":[{
+                  "key":"/works/OL700002W",
+                  "title":"LibriVox Shortcut Sample",
+                  "author_name":["Sample Writer"],
+                  "ia":["sample_librivox_audio"]
+                }]}
+                """.utf8
+            )
+        } else {
+            body = Data()
+        }
+        guard let url = request.url,
+              let response = HTTPURLResponse(url: url, statusCode: 200,
+                                             httpVersion: nil, headerFields: nil) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            return
+        }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: body)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+}
+
+private final class MockInternetArchiveSearchURLProtocol: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let body: Data
+        switch request.url?.host {
+        case "openlibrary.org":
+            body = Data(
+                """
+                {"docs":[{
+                  "key":"/works/OL700003W",
+                  "title":"Archive Search Sample",
+                  "author_name":["Sample Writer"]
+                }]}
+                """.utf8
+            )
+        case "archive.org":
+            body = Data(
+                """
+                {"response":{"docs":[{
+                  "identifier":"archive_librivox_sample",
+                  "title":"Archive Search Sample",
+                  "creator":["Sample Writer"],
+                  "year":2021,
+                  "runtime":"02:00:00"
+                }]}}
+                """.utf8
+            )
+        default:
+            body = Data()
+        }
+        guard let url = request.url,
+              let response = HTTPURLResponse(url: url, statusCode: 200,
+                                             httpVersion: nil, headerFields: nil) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            return
+        }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: body)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+}
+
+private final class MockArchiveMetadataURLProtocol: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let body = Data(
+            """
+            {"files":[
+              {"name":"chapter_02_64kb.mp3","format":"64Kbps MP3"},
+              {"name":"chapter_01_64kb.mp3","format":"64Kbps MP3"},
+              {"name":"sample.mp3","format":"MP3"},
+              {"name":"chapter_01_128kb.mp3","format":"128Kbps MP3"}
+            ]}
+            """.utf8
+        )
+        guard let url = request.url,
+              let response = HTTPURLResponse(url: url, statusCode: 200,
+                                             httpVersion: nil, headerFields: nil) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            return
+        }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: body)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+}
+
 struct ReaderTrackerTests {
 
     @Test func finishingEntryAddsOnlyTheMissingAmount() {
@@ -367,6 +528,102 @@ struct ReaderTrackerTests {
         #expect(titles.first?.year == 1965)
         #expect(titles.first?.id.source == .openLibrary)
         #expect(titles.first?.cover == .url(URL(string: "https://covers.openlibrary.org/b/id/123-L.jpg")!))
+    }
+
+    @Test func audiobookSearchAddsAnITunesPreviewWhenNoFullAudioIsFound() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [MockAudiobookSearchURLProtocol.self]
+        let session = URLSession(configuration: configuration)
+        let provider = AudiobookSearchProvider(
+            books: OpenLibrarySearchProvider(session: session),
+            internetArchive: InternetArchiveAudiobookSearchProvider(session: session),
+            iTunes: ITunesAudiobookSearchProvider(session: session)
+        )
+
+        let titles = try await provider.search(query: "Audiobook Search Sample")
+
+        #expect(titles.filter { $0.format == .print }.count == 1)
+        let audiobook = try #require(titles.first { $0.format == .audio })
+        #expect(audiobook.id == TitleID(source: .iTunes, value: "700001"))
+        #expect(audiobook.isPlayableAudiobook)
+        #expect(audiobook.total == 180)
+        #expect(audiobook.audioPreviewURL == URL(string: "https://audio.example.com/preview.m4a"))
+    }
+
+    @Test func audiobookSearchUsesTheOpenLibraryLibriVoxShortcut() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [MockAudiobookShortcutURLProtocol.self]
+        let session = URLSession(configuration: configuration)
+        let provider = AudiobookSearchProvider(
+            books: OpenLibrarySearchProvider(session: session),
+            internetArchive: InternetArchiveAudiobookSearchProvider(session: session),
+            iTunes: ITunesAudiobookSearchProvider(session: session)
+        )
+
+        let titles = try await provider.search(query: "LibriVox Shortcut Sample")
+
+        let audiobook = try #require(titles.first { $0.format == .audio })
+        #expect(audiobook.id == TitleID(source: .libriVox, value: "sample_librivox_audio"))
+        #expect(audiobook.isPlayableAudiobook)
+    }
+
+    @Test func audiobookSearchFindsInternetArchiveFullAudioBeforeITunes() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [MockInternetArchiveSearchURLProtocol.self]
+        let session = URLSession(configuration: configuration)
+        let provider = AudiobookSearchProvider(
+            books: OpenLibrarySearchProvider(session: session),
+            internetArchive: InternetArchiveAudiobookSearchProvider(session: session),
+            iTunes: ITunesAudiobookSearchProvider(session: session)
+        )
+
+        let titles = try await provider.search(query: "Archive Search Sample")
+
+        let audiobook = try #require(titles.first { $0.format == .audio })
+        #expect(audiobook.id == TitleID(source: .libriVox, value: "archive_librivox_sample"))
+        #expect(audiobook.year == 2021)
+        #expect(audiobook.total == 7_200)
+    }
+
+    @Test func internetArchivePlaybackFindsOrderedFullAudiobookChapters() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [MockArchiveMetadataURLProtocol.self]
+        let provider = InternetArchiveAudiobookSearchProvider(
+            session: URLSession(configuration: configuration)
+        )
+
+        let urls = try await provider.audioURLs(for: "librivox-test")
+
+        #expect(urls == [
+            URL(string: "https://archive.org/download/librivox-test/chapter_01_64kb.mp3")!,
+            URL(string: "https://archive.org/download/librivox-test/chapter_02_64kb.mp3")!
+        ])
+    }
+
+    @Test func titleDecodingSupportsAudioMetadataAndOlderSavedTitles() throws {
+        let title = Title(
+            id: TitleID(source: .iTunes, value: "123"),
+            name: "Preview", author: "Author", format: .audio, total: 180,
+            cover: .color(hex: "#000000"),
+            audioPreviewURL: URL(string: "https://audio.example.com/preview.m4a")
+        )
+        let encoded = try JSONEncoder().encode(title)
+        #expect(try JSONDecoder().decode(Title.self, from: encoded) == title)
+
+        var oldTitle = try #require(
+            JSONSerialization.jsonObject(with: JSONEncoder().encode(Title(
+                id: TitleID(source: .openLibrary, value: "legacy"),
+                name: "Legacy", author: "Author", format: .print, total: 100,
+                cover: .color(hex: "#000000")
+            ))) as? [String: Any]
+        )
+        oldTitle.removeValue(forKey: "internetArchiveIdentifiers")
+        oldTitle.removeValue(forKey: "isbn")
+        oldTitle.removeValue(forKey: "audioPreviewURL")
+        let legacyData = try JSONSerialization.data(withJSONObject: oldTitle)
+        let decodedLegacy = try JSONDecoder().decode(Title.self, from: legacyData)
+        #expect(decodedLegacy.name == "Legacy")
+        #expect(decodedLegacy.audioPreviewURL == nil)
     }
 
     @Test func readingSampleLoadsOnlyOpeningParagraphsFromVerifiedPublicDomainText() async throws {

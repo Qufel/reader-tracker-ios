@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import AVFoundation
 
 private struct DescriptionHeightPreferenceKey: PreferenceKey {
     static var defaultValue: CGFloat = 0
@@ -115,9 +116,15 @@ struct TitleDetailView: View {
                                 StatusBadge(status: status)
                             }
                         }
-                        Text(title.format == .print ? "\(title.total) Pages" : "\(title.total / 60) Minutes")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                        if title.total > 0 {
+                            Text(title.format == .print ? "\(title.total) Pages" : "\(title.total / 60) Minutes")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        } else if title.format == .audio {
+                            Text("Duration unavailable")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -137,7 +144,8 @@ struct TitleDetailView: View {
                         }
                     } else if entry.status == .inProgress {
                         VStack(spacing: 10) {
-                            primaryAction("Log Reading Session", icon: "plus.circle") {
+                            primaryAction(title.format == .print ? "Log Reading Session" : "Log Listening Session",
+                                          icon: "plus.circle") {
                                 showingLogSession = true
                             }
                             Button("Mark Finished", systemImage: "checkmark") {
@@ -148,7 +156,8 @@ struct TitleDetailView: View {
                             .tint(themeColor)
                         }
                     } else if entry.status == .want {
-                        primaryAction("Start Reading", icon: "book") {
+                        primaryAction(title.format == .print ? "Start Reading" : "Start Listening",
+                                      icon: title.format == .print ? "book" : "headphones") {
                             detailVM.startReading()
                         }
                     }
@@ -157,7 +166,8 @@ struct TitleDetailView: View {
                     SessionList(title: title, vm: vm)
                     NotesEditor(title: title, vm: vm, entry: entry)
                 } else {
-                    primaryAction("Start Reading", icon: "book") {
+                    primaryAction(title.format == .print ? "Start Reading" : "Start Listening",
+                                  icon: title.format == .print ? "book" : "headphones") {
                         vm.addTitle(title, status: .inProgress)
                     }
                     Button("Add to Want", systemImage: "bookmark") {
@@ -219,30 +229,39 @@ struct TitleDetailView: View {
         .buttonStyle(.plain)
     }
 
+    @ViewBuilder
     private var mediaActions: some View {
         HStack(spacing: 8) {
-            Button {
-                if title.format == .print {
+            if title.format == .print {
+                Button {
                     showingReadingSample = true
-                } else {
-                    showingAudioSample = true
+                } label: {
+                    Label("Read Sample", systemImage: "book")
+                        .frame(maxWidth: .infinity)
                 }
-            } label: {
-                Label(title.format == .print ? "Read Sample" : "Listen",
-                      systemImage: title.format == .print ? "book" : "headphones")
-                    .frame(maxWidth: .infinity)
+                .buttonStyle(.bordered)
+                .tint(themeColor)
+            } else if title.isPlayableAudiobook {
+                Button {
+                    showingAudioSample = true
+                } label: {
+                    Label("Listen", systemImage: "headphones")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .tint(themeColor)
             }
-            .buttonStyle(.bordered)
-            .tint(themeColor)
 
-            Button {
-                showingTrailer = true
-            } label: {
-                Label("Trailer", systemImage: "play.rectangle")
-                    .frame(maxWidth: .infinity)
+            if title.format == .print {
+                Button {
+                    showingTrailer = true
+                } label: {
+                    Label("Trailer", systemImage: "play.rectangle")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .tint(themeColor)
             }
-            .buttonStyle(.bordered)
-            .tint(themeColor)
         }
     }
 }
@@ -412,7 +431,7 @@ struct LogSessionView: View {
                     DatePicker("Date", selection: $date, displayedComponents: [.date])
                 }
             }
-            .navigationTitle("Log Reading Session")
+            .navigationTitle(title.format == .print ? "Log Reading Session" : "Log Listening Session")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -543,23 +562,95 @@ struct ReadingSampleView: View {
 struct AudioSampleView: View {
     let title: Title
     @Environment(\.dismiss) private var dismiss
+    @State private var player: AVQueuePlayer?
     @State private var isPlaying = false
+    @State private var isLoading = true
+    @State private var errorMessage: String?
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 24) {
+                CoverView(cover: title.cover)
+                    .frame(width: 140, height: 190)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
                 Image(systemName: isPlaying ? "waveform" : "headphones")
                     .font(.system(size: 64))
                     .symbolEffect(.variableColor.iterative, isActive: isPlaying)
                 Text(title.name).font(.title3.bold())
-                Text("Audiobook sample") .foregroundStyle(.secondary)
-                Button(isPlaying ? "Pause preview" : "Play preview") { isPlaying.toggle() }
+                Text(title.id.source == .libriVox ? "Full public-domain audiobook" : "iTunes preview")
+                    .foregroundStyle(.secondary)
+                if isLoading {
+                    ProgressView("Preparing audio…")
+                } else if let errorMessage {
+                    Text(errorMessage)
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                        .multilineTextAlignment(.center)
+                    Button("Try Again") { Task { await loadAudio() } }
+                        .buttonStyle(.bordered)
+                }
+                HStack(spacing: 28) {
+                    Button {
+                        togglePlayback()
+                    } label: {
+                        Label(isPlaying ? "Pause" : "Play",
+                              systemImage: isPlaying ? "pause.fill" : "play.fill")
+                    }
                     .buttonStyle(.borderedProminent)
+                    .disabled(isLoading || errorMessage != nil || player == nil)
+                    if title.id.source == .libriVox {
+                        Button {
+                            player?.advanceToNextItem()
+                        } label: {
+                            Label("Next chapter", systemImage: "forward.end.fill")
+                        }
+                        .disabled(isLoading || (player?.items().count ?? 0) < 2)
+                    }
+                }
                 Spacer()
             }
             .padding()
-            .navigationTitle("Audio Preview")
+            .task(id: title.id) { await loadAudio() }
+            .onDisappear {
+                player?.pause()
+                player?.removeAllItems()
+            }
+            .navigationTitle("Listen")
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
+        }
+    }
+
+    @MainActor
+    private func loadAudio() async {
+        isLoading = true
+        errorMessage = nil
+        do {
+            let urls = try await AudiobookPlaybackProvider().audioURLs(for: title)
+            guard !Task.isCancelled else { return }
+            player = AVQueuePlayer(items: urls.map { AVPlayerItem(url: $0) })
+        } catch is CancellationError {
+            return
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+        isLoading = false
+    }
+
+    @MainActor
+    private func togglePlayback() {
+        guard let player else { return }
+        if isPlaying {
+            player.pause()
+            isPlaying = false
+        } else {
+            do {
+                try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
+                try AVAudioSession.sharedInstance().setActive(true)
+                player.play()
+                isPlaying = true
+            } catch {
+                errorMessage = error.localizedDescription
+            }
         }
     }
 }

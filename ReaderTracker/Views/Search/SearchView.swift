@@ -21,7 +21,7 @@ struct SearchView: View {
                     Section {
                         HStack {
                             Spacer()
-                            ProgressView("Searching Open Library…")
+                            ProgressView("Searching books and audiobooks…")
                             Spacer()
                         }
                     }
@@ -31,7 +31,7 @@ struct SearchView: View {
                             ContentUnavailableView(
                                 "Search the catalog",
                                 systemImage: "books.vertical",
-                                description: Text("Find books by title or author in Open Library.")
+                                description: Text("Find books and audiobooks by title or author.")
                             )
                             .listRowSeparator(.hidden)
                             .listRowBackground(Color.clear)
@@ -52,10 +52,23 @@ struct SearchView: View {
                         }
                     }
                 } else {
-                    Section("Results") {
-                        ForEach(searchVM.results) { title in
-                            NavigationLink(value: title) {
-                                SearchResultRow(title: title)
+                    let books = searchVM.results.filter { $0.format == .print }
+                    let audiobooks = searchVM.results.filter { $0.format == .audio }
+                    if !books.isEmpty {
+                        Section("Books") {
+                            ForEach(books) { title in
+                                NavigationLink(value: title) {
+                                    SearchResultRow(title: title)
+                                }
+                            }
+                        }
+                    }
+                    if !audiobooks.isEmpty {
+                        Section("Audiobooks") {
+                            ForEach(audiobooks) { title in
+                                NavigationLink(value: title) {
+                                    SearchResultRow(title: title)
+                                }
                             }
                         }
                     }
@@ -104,8 +117,10 @@ private struct SearchResultRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(title.name).font(.headline)
                 Text(title.author).font(.caption).foregroundStyle(.secondary)
-                Text(title.format == .print ? "Book" : "Audiobook")
-                    .font(.caption2).foregroundStyle(.secondary)
+                Label(title.format == .print ? "Book" : "Audiobook",
+                      systemImage: title.format == .print ? "book" : "headphones")
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(title.format == .print ? AppColors.primary : AppColors.secondary)
             }
         }
         .padding(.vertical, 4)

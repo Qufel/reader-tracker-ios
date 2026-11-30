@@ -61,6 +61,6 @@ public final class SearchViewModel {
     }
 
     public static func remote() -> SearchViewModel {
-        SearchViewModel(provider: OpenLibrarySearchProvider())
+        SearchViewModel(provider: AudiobookSearchProvider())
     }
 }
