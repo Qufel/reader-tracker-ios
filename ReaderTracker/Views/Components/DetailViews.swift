@@ -957,6 +957,7 @@ struct TrailerView: View {
     @State private var movies: [TMDBMovie] = []
     @State private var selectedMovieID: Int?
     @State private var selectedMovie: TMDBMovie?
+    @State private var selectedTrailerKey: String?
     @State private var isLoading = false
     @State private var errorMessage: String?
 
@@ -1044,7 +1045,7 @@ struct TrailerView: View {
             }
 
             Section {
-                Text("Movie data from TMDB. Trailer links open on YouTube.")
+                Text("Movie data from TMDB. Trailers play here and are hosted by YouTube.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -1052,57 +1053,119 @@ struct TrailerView: View {
     }
 
     private var selectedAdaptation: some View {
-        List {
-            Section("Selected adaptation") {
-                if let selectedMovie {
-                    Text(selectedMovie.title).font(.headline)
-                    if let year = selectedMovie.releaseYear {
-                        Text(year).font(.subheadline).foregroundStyle(.secondary)
+        Group {
+            if let selectedMovie {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        if let video = activeTrailer {
+                            YouTubeTrailerPlayer(video: video)
+                                .aspectRatio(16 / 9, contentMode: .fit)
+                                .clipShape(RoundedRectangle(cornerRadius: 14))
+                                .accessibilityLabel("Trailer player")
+                        } else {
+                            ContentUnavailableView(
+                                "No Trailer Available",
+                                systemImage: "play.rectangle",
+                                description: Text("TMDB has no YouTube trailer for this adaptation.")
+                            )
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 220)
+                            .background(.black.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
+                        }
+
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(selectedMovie.title)
+                                .font(.title2.bold())
+                            if let year = selectedMovie.releaseYear {
+                                Text(year)
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+
+                        if selectedMovie.trailers.count > 1 {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("Choose a video")
+                                    .font(.headline)
+                                ForEach(selectedMovie.trailers) { video in
+                                    Button {
+                                        selectedTrailerKey = video.key
+                                    } label: {
+                                        HStack(spacing: 12) {
+                                            Image(systemName: video.key == activeTrailer?.key
+                                                  ? "play.circle.fill" : "play.circle")
+                                                .font(.title3)
+                                                .foregroundStyle(.tint)
+                                            VStack(alignment: .leading, spacing: 3) {
+                                                Text(video.name)
+                                                    .font(.subheadline.weight(.medium))
+                                                    .foregroundStyle(.primary)
+                                                Text(video.type)
+                                                    .font(.caption)
+                                                    .foregroundStyle(.secondary)
+                                            }
+                                            Spacer()
+                                            if video.official {
+                                                Text("Official")
+                                                    .font(.caption2.weight(.semibold))
+                                                    .foregroundStyle(.secondary)
+                                            }
+                                        }
+                                        .padding(12)
+                                        .background(.background, in: RoundedRectangle(cornerRadius: 12))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+
+                        Button("Choose a different adaptation") {
+                            selectedMovieID = nil
+                            self.selectedMovie = nil
+                            selectedTrailerKey = nil
+                            errorMessage = nil
+                            Task { await searchMovies() }
+                        }
+                        .buttonStyle(.bordered)
+
+                        Button("Remove adaptation", role: .destructive) {
+                            library.updateAdaptationMovie(nil, for: title.id)
+                            selectedMovieID = nil
+                            self.selectedMovie = nil
+                            selectedTrailerKey = nil
+                            errorMessage = nil
+                            Task { await searchMovies() }
+                        }
+                        .buttonStyle(.bordered)
+
+                        Text("Movie data from TMDB. Video hosted by YouTube.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
                     }
-                } else if isLoading {
-                    ProgressView("Loading trailers…")
-                } else if let errorMessage {
-                    Text(errorMessage).foregroundStyle(.secondary)
+                    .padding()
+                }
+            } else if isLoading {
+                ProgressView("Loading adaptation…")
+            } else if let errorMessage {
+                ContentUnavailableView {
+                    Label("Couldn’t Load Adaptation", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(errorMessage)
+                } actions: {
                     Button("Try Again") {
                         guard let selectedMovieID else { return }
                         Task { await loadMovie(id: selectedMovieID) }
                     }
                 }
-
-                Button("Choose a different adaptation") {
-                    selectedMovieID = nil
-                    selectedMovie = nil
-                    errorMessage = nil
-                    Task { await searchMovies() }
-                }
-                Button("Remove adaptation", role: .destructive) {
-                    library.updateAdaptationMovie(nil, for: title.id)
-                    selectedMovieID = nil
-                    selectedMovie = nil
-                    errorMessage = nil
-                    Task { await searchMovies() }
-                }
-            }
-
-            if let selectedMovie {
-                if selectedMovie.trailers.isEmpty {
-                    Section {
-                        Text("TMDB has no YouTube trailer for this adaptation.")
-                            .foregroundStyle(.secondary)
-                    }
-                } else {
-                    Section("Trailers") {
-                        ForEach(selectedMovie.trailers) { video in
-                            if let url = video.youtubeURL {
-                                Link(destination: url) {
-                                    Label(video.name, systemImage: "play.rectangle")
-                                }
-                            }
-                        }
-                    }
-                }
             }
         }
+        .background(Color(.systemGroupedBackground))
+    }
+
+    private var activeTrailer: TMDBVideo? {
+        guard let selectedMovie else { return nil }
+        return selectedMovie.trailers.first { $0.key == selectedTrailerKey }
+            ?? selectedMovie.trailers.first
     }
 
     @MainActor
@@ -1125,6 +1188,7 @@ struct TrailerView: View {
         library.updateAdaptationMovie(movie.id, for: title.id)
         selectedMovieID = movie.id
         selectedMovie = nil
+        selectedTrailerKey = nil
         errorMessage = nil
         Task { await loadMovie(id: movie.id) }
     }
@@ -1136,6 +1200,7 @@ struct TrailerView: View {
         defer { isLoading = false }
         do {
             selectedMovie = try await TMDBTrailerProvider(apiKey: apiKey).movie(id: id)
+            selectedTrailerKey = selectedMovie?.trailers.first?.key
         } catch {
             guard !Task.isCancelled else { return }
             errorMessage = error.localizedDescription

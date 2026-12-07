@@ -27,10 +27,21 @@ public struct TMDBVideo: Decodable, Equatable, Identifiable, Sendable {
 
     public var id: String { key }
 
-    public var youtubeURL: URL? {
-        guard site == "YouTube" else { return nil }
-        var components = URLComponents(string: "https://www.youtube.com/watch")
-        components?.queryItems = [URLQueryItem(name: "v", value: key)]
+    public var youtubeEmbedURL: URL? {
+        guard site == "YouTube",
+              !key.isEmpty,
+              key.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") })
+        else { return nil }
+
+        var components = URLComponents()
+        components?.scheme = "https"
+        components?.host = "www.youtube-nocookie.com"
+        components?.path = "/embed/\(key)"
+        components?.queryItems = [
+            URLQueryItem(name: "playsinline", value: "1"),
+            URLQueryItem(name: "controls", value: "1"),
+            URLQueryItem(name: "rel", value: "0")
+        ]
         return components?.url
     }
 }
