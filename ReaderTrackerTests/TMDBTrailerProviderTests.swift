@@ -75,6 +75,20 @@ struct TMDBTrailerProviderTests {
         #expect(video.youtubeEmbedURL == nil)
     }
 
+    @Test func trailerPlayerBlocksNavigationOutsideEmbeddedPlayer() throws {
+        let embeddedPlayerURL = try #require(
+            URL(string: "https://www.youtube-nocookie.com/embed/abc123")
+        )
+        let youtubeWatchURL = try #require(URL(string: "https://www.youtube.com/watch?v=abc123"))
+        let externalSiteURL = try #require(URL(string: "https://example.com/"))
+        let appURL = try #require(URL(string: "youtube://watch/abc123"))
+
+        #expect(YouTubeTrailerPlayer.allowsMainFrameNavigation(to: embeddedPlayerURL))
+        #expect(!YouTubeTrailerPlayer.allowsMainFrameNavigation(to: youtubeWatchURL))
+        #expect(!YouTubeTrailerPlayer.allowsMainFrameNavigation(to: externalSiteURL))
+        #expect(!YouTubeTrailerPlayer.allowsMainFrameNavigation(to: appURL))
+    }
+
     @Test func reportsMissingAPIKey() async {
         let provider = TMDBTrailerProvider(apiKey: "")
 

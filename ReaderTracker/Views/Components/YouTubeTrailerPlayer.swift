@@ -34,13 +34,30 @@ struct YouTubeTrailerPlayer: UIViewRepresentable {
         webView.load(URLRequest(url: url))
     }
 
+    static func allowsMainFrameNavigation(to url: URL) -> Bool {
+        url.scheme == "https"
+            && url.host?.lowercased() == "www.youtube-nocookie.com"
+            && url.path.hasPrefix("/embed/")
+    }
+
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
         func webView(
             _ webView: WKWebView,
             decidePolicyFor navigationAction: WKNavigationAction,
             decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
         ) {
-            guard navigationAction.request.url?.scheme == "https" else {
+            guard let url = navigationAction.request.url, url.scheme == "https" else {
+                decisionHandler(.cancel)
+                return
+            }
+
+            if navigationAction.targetFrame == nil {
+                decisionHandler(.cancel)
+                return
+            }
+
+            if navigationAction.targetFrame?.isMainFrame == true,
+               !YouTubeTrailerPlayer.allowsMainFrameNavigation(to: url) {
                 decisionHandler(.cancel)
                 return
             }
@@ -54,8 +71,6 @@ struct YouTubeTrailerPlayer: UIViewRepresentable {
             for navigationAction: WKNavigationAction,
             windowFeatures: WKWindowFeatures
         ) -> WKWebView? {
-            guard navigationAction.request.url?.scheme == "https" else { return nil }
-            webView.load(navigationAction.request)
             return nil
         }
     }
