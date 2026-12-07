@@ -2,11 +2,13 @@ import SwiftUI
 import WebKit
 
 struct YouTubeTrailerPlayer: UIViewRepresentable {
+    private static let playerOrigin = "https://www.youtube-nocookie.com/"
     let video: TMDBVideo
 
     func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.allowsInlineMediaPlayback = true
+        configuration.mediaTypesRequiringUserActionForPlayback = []
 
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.backgroundColor = .black
@@ -37,7 +39,9 @@ struct YouTubeTrailerPlayer: UIViewRepresentable {
         guard let url = video.youtubeEmbedURL,
               webView.url?.absoluteString != url.absoluteString
         else { return }
-        webView.load(URLRequest(url: url))
+        var request = URLRequest(url: url)
+        request.setValue(Self.playerOrigin, forHTTPHeaderField: "Referer")
+        webView.load(request)
     }
 
     static func allowsMainFrameNavigation(to url: URL) -> Bool {

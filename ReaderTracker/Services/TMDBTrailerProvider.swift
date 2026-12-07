@@ -40,7 +40,8 @@ public struct TMDBVideo: Decodable, Equatable, Identifiable, Sendable {
         components.queryItems = [
             URLQueryItem(name: "playsinline", value: "1"),
             URLQueryItem(name: "controls", value: "1"),
-            URLQueryItem(name: "rel", value: "0")
+            URLQueryItem(name: "rel", value: "0"),
+            URLQueryItem(name: "origin", value: "https://www.youtube-nocookie.com")
         ]
         return components.url
     }

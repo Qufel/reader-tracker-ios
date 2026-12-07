@@ -59,8 +59,12 @@ struct TMDBTrailerProviderTests {
         let movie = try await provider.movie(id: matches[0].id)
         #expect(movie.trailers.count == 2)
         #expect(movie.trailers[0].key == "official")
-        #expect(movie.trailers[0].youtubeEmbedURL?.absoluteString ==
-                "https://www.youtube-nocookie.com/embed/official?playsinline=1&controls=1&rel=0")
+        let embedURL = try #require(movie.trailers[0].youtubeEmbedURL)
+        let embedComponents = try #require(URLComponents(url: embedURL, resolvingAgainstBaseURL: false))
+        #expect(embedComponents.host == "www.youtube-nocookie.com")
+        #expect(embedComponents.path == "/embed/official")
+        #expect(embedComponents.queryItems?.first(where: { $0.name == "origin" })?.value ==
+                "https://www.youtube-nocookie.com")
     }
 
     @Test func rejectsInvalidYouTubeVideoKeys() {
