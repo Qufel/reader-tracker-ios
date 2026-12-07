@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(FoundationXML)
 import FoundationXML
+#endif
 
 public struct InternetArchiveAudiobook: Equatable, Sendable {
     public let identifier: String
