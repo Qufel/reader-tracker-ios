@@ -36,31 +36,30 @@ private final class MockOpenLibraryURLProtocol: URLProtocol, @unchecked Sendable
     override func stopLoading() {}
 }
 
-private final class MockGutendexURLProtocol: URLProtocol, @unchecked Sendable {
+private final class MockProjectGutenbergURLProtocol: URLProtocol, @unchecked Sendable {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
         let body: Data
-        if request.url?.host == "gutendex.com" {
+        if request.url?.path.contains("search.opds") == true {
             body = Data(
                 """
-                {"results":[
-                  {
-                    "id":42,
-                    "title":"Dune",
-                    "authors":[{"name":"Herbert, Frank"}],
-                    "copyright":false,
-                    "formats":{"text/plain; charset=utf-8":"https://www.gutenberg.org/cache/epub/42/pg42.txt.utf8"}
-                  },
-                  {
-                    "id":43,
-                    "title":"Protected Book",
-                    "authors":[{"name":"Example Author"}],
-                    "copyright":true,
-                    "formats":{"text/plain; charset=utf-8":"https://www.gutenberg.org/cache/epub/43/pg43.txt.utf8"}
-                  }
-                ]}
+                <?xml version="1.0" encoding="utf-8"?>
+                <feed xmlns="http://www.w3.org/2005/Atom">
+                  <entry>
+                    <id>https://www.gutenberg.org/ebooks/42.opds</id>
+                    <title>Dune</title>
+                    <content type="text">Herbert, Frank</content>
+                    <rights>Public domain in the USA.</rights>
+                  </entry>
+                  <entry>
+                    <id>https://www.gutenberg.org/ebooks/43.opds</id>
+                    <title>Protected Book</title>
+                    <content type="text">Example Author</content>
+                    <rights>Copyrighted</rights>
+                  </entry>
+                </feed>
                 """.utf8
             )
         } else {
@@ -88,7 +87,10 @@ private final class MockGutendexURLProtocol: URLProtocol, @unchecked Sendable {
         guard let url = request.url,
               let response = HTTPURLResponse(url: url, statusCode: 200,
                                              httpVersion: nil, headerFields: nil) else {
-            client?.urlProtocol(self, didFailWithError: GutendexReadingSampleProvider.ProviderError.invalidResponse)
+            client?.urlProtocol(
+                self,
+                didFailWithError: ProjectGutenbergReadingSampleProvider.ProviderError.invalidResponse
+            )
             return
         }
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
@@ -920,10 +922,10 @@ struct ReaderTrackerTests {
         #expect(decodedLegacy.audioPreviewURL == nil)
     }
 
-    @Test func readingSampleLoadsOnlyOpeningParagraphsFromVerifiedPublicDomainText() async throws {
+    @Test func readingSampleLoadsOnlyOpeningParagraphsFromProjectGutenberg() async throws {
         let configuration = URLSessionConfiguration.ephemeral
-        configuration.protocolClasses = [MockGutendexURLProtocol.self]
-        let provider = GutendexReadingSampleProvider(session: URLSession(configuration: configuration))
+        configuration.protocolClasses = [MockProjectGutenbergURLProtocol.self]
+        let provider = ProjectGutenbergReadingSampleProvider(session: URLSession(configuration: configuration))
         let title = Title(
             id: TitleID(source: .openLibrary, value: "OL123W"),
             name: "Dune", author: "Frank Herbert", format: .print,
@@ -939,8 +941,8 @@ struct ReaderTrackerTests {
 
     @Test func readingSampleDoesNotDisplayCopyrightedText() async throws {
         let configuration = URLSessionConfiguration.ephemeral
-        configuration.protocolClasses = [MockGutendexURLProtocol.self]
-        let provider = GutendexReadingSampleProvider(session: URLSession(configuration: configuration))
+        configuration.protocolClasses = [MockProjectGutenbergURLProtocol.self]
+        let provider = ProjectGutenbergReadingSampleProvider(session: URLSession(configuration: configuration))
         let title = Title(
             id: TitleID(source: .openLibrary, value: "OL456W"),
             name: "Protected Book", author: "Example Author", format: .print,

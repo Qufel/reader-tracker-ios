@@ -842,7 +842,7 @@ struct ReadingSampleView: View {
         lookup = nil
         errorMessage = nil
         do {
-            lookup = try await GutendexReadingSampleProvider().lookup(for: title)
+            lookup = try await ProjectGutenbergReadingSampleProvider().lookup(for: title)
         } catch is CancellationError {
             return
         } catch {

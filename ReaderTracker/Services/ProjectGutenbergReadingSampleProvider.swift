@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationXML)
+import FoundationXML
+#endif
 
 public struct ReadingSample: Equatable, Sendable {
     public let paragraphs: [String]
@@ -20,7 +23,7 @@ public struct ReadingSampleLookup: Equatable, Sendable {
     }
 }
 
-public struct GutendexReadingSampleProvider {
+public struct ProjectGutenbergReadingSampleProvider {
     public enum ProviderError: LocalizedError {
         case requestFailed
         case timedOut
@@ -46,28 +49,19 @@ public struct GutendexReadingSampleProvider {
     public func lookup(for title: Title) async throws -> ReadingSampleLookup {
         let searchURL = try makeSearchURL(for: title)
         let websiteSearchURL = try makeWebsiteSearchURL(for: title)
-        let request = makeRequest(url: searchURL)
-        let searchData = try await requestData(request)
-        let response: GutendexResponse
-        do {
-            response = try JSONDecoder().decode(GutendexResponse.self, from: searchData)
-        } catch is DecodingError {
-            throw ProviderError.invalidResponse
-        }
+        let searchData = try await requestData(makeRequest(url: searchURL))
+        let records = try Self.decodeRecords(from: searchData)
 
-        guard let book = response.results.first(where: {
-            $0.copyright == false
+        guard let book = records.first(where: {
+            $0.isPublicDomainInUSA
                 && Self.matches(title: title.name, candidate: $0.title)
-                && $0.authors.contains { Self.matches(author: title.author, candidate: $0.name) }
-        }) else {
+                && Self.matches(author: title.author, candidate: $0.author)
+        }), let bookID = book.ebookID else {
             return ReadingSampleLookup(sample: nil, sourceURL: websiteSearchURL)
         }
 
-        let sourceURL = URL(string: "https://www.gutenberg.org/ebooks/\(book.id)")!
-        guard let textURL = Self.plainTextURL(in: book.formats) else {
-            return ReadingSampleLookup(sample: nil, sourceURL: sourceURL)
-        }
-
+        let sourceURL = URL(string: "https://www.gutenberg.org/ebooks/\(bookID)")!
+        let textURL = URL(string: "https://www.gutenberg.org/cache/epub/\(bookID)/pg\(bookID).txt.utf-8")!
         let paragraphs = try await openingParagraphs(from: makeRequest(url: textURL))
         return ReadingSampleLookup(
             sample: ReadingSample(paragraphs: paragraphs, sourceURL: sourceURL),
@@ -76,12 +70,10 @@ public struct GutendexReadingSampleProvider {
     }
 
     private func makeSearchURL(for title: Title) throws -> URL {
-        guard var components = URLComponents(string: "https://gutendex.com/books/") else {
+        guard var components = URLComponents(string: "https://www.gutenberg.org/ebooks/search.opds/") else {
             throw ProviderError.requestFailed
         }
-        components.queryItems = [
-            URLQueryItem(name: "search", value: "\(title.name) \(title.author)")
-        ]
+        components.queryItems = [URLQueryItem(name: "query", value: title.name)]
         guard let url = components.url else { throw ProviderError.requestFailed }
         return url
     }
@@ -98,7 +90,7 @@ public struct GutendexReadingSampleProvider {
     }
 
     private func makeRequest(url: URL) -> URLRequest {
-        var request = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 30)
+        var request = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 20)
         request.setValue("ReaderTracker/1.0", forHTTPHeaderField: "User-Agent")
         return request
     }
@@ -121,16 +113,6 @@ public struct GutendexReadingSampleProvider {
         return data
     }
 
-    private static func plainTextURL(in formats: [String: String]) -> URL? {
-        formats.first { format, value in
-            guard format.lowercased().hasPrefix("text/plain"),
-                  let url = URL(string: value)
-            else { return false }
-            return url.scheme == "https"
-                && (url.host == "www.gutenberg.org" || url.host == "gutenberg.org")
-        }.flatMap { URL(string: $0.value) }
-    }
-
     private func openingParagraphs(from request: URLRequest) async throws -> [String] {
         let bytes: URLSession.AsyncBytes
         let response: URLResponse
@@ -150,7 +132,6 @@ public struct GutendexReadingSampleProvider {
         var hasStarted = false
         var currentParagraph: [String] = []
         var paragraphs: [String] = []
-
         do {
             for try await line in bytes.lines {
                 if !hasStarted {
@@ -197,12 +178,20 @@ public struct GutendexReadingSampleProvider {
         return .requestFailed
     }
 
+    private static func decodeRecords(from data: Data) throws -> [ProjectGutenbergRecord] {
+        let parser = XMLParser(data: data)
+        let delegate = ProjectGutenbergOPDSParserDelegate()
+        parser.delegate = delegate
+        guard parser.parse() else { throw ProviderError.invalidResponse }
+        return delegate.records
+    }
+
     private static func matches(title: String, candidate: String) -> Bool {
         normalizedWords(title) == normalizedWords(candidate)
     }
 
     private static func matches(author: String, candidate: String) -> Bool {
-        guard author != "Unknown author" else { return false }
+        guard author != "Unknown author" else { return true }
         let expected = Set(normalizedWords(author))
         let actual = Set(normalizedWords(candidate))
         return !expected.isEmpty && (expected == actual || expected.isSubset(of: actual) || actual.isSubset(of: expected))
@@ -217,18 +206,109 @@ public struct GutendexReadingSampleProvider {
     }
 }
 
-private struct GutendexResponse: Decodable {
-    let results: [GutendexBook]
-}
-
-private struct GutendexBook: Decodable {
-    let id: Int
+private struct ProjectGutenbergRecord {
     let title: String
-    let authors: [GutendexAuthor]
-    let copyright: Bool?
-    let formats: [String: String]
+    let author: String
+    let rights: String
+    let ebookID: Int?
+
+    var isPublicDomainInUSA: Bool {
+        let normalizedRights = rights.lowercased()
+        return normalizedRights.contains("public domain")
+            && (normalizedRights.contains("usa") || normalizedRights.contains("united states"))
+    }
 }
 
-private struct GutendexAuthor: Decodable {
-    let name: String
+private final class ProjectGutenbergOPDSParserDelegate: NSObject, XMLParserDelegate {
+    private(set) var records: [ProjectGutenbergRecord] = []
+    private var currentRecord: ParsedRecord?
+    private var elementStack: [String] = []
+    private var capturedElement: String?
+    private var capturedText = ""
+
+    func parser(
+        _ parser: XMLParser,
+        didStartElement elementName: String,
+        namespaceURI: String?,
+        qualifiedName qName: String?,
+        attributes attributeDict: [String: String] = [:]
+    ) {
+        let element = elementName.lowercased()
+        elementStack.append(element)
+        if element == "entry" {
+            currentRecord = ParsedRecord()
+        } else if currentRecord != nil {
+            if element == "title" || element == "rights" || element == "id" {
+                capturedElement = element
+                capturedText = ""
+            } else if element == "content", attributeDict["type"] == "text" {
+                capturedElement = "content"
+                capturedText = ""
+            } else if element == "name", elementStack.dropLast().contains("author") {
+                capturedElement = "author"
+                capturedText = ""
+            }
+        }
+    }
+
+    func parser(_ parser: XMLParser, foundCharacters string: String) {
+        capturedText.append(string)
+    }
+
+    func parser(
+        _ parser: XMLParser,
+        didEndElement elementName: String,
+        namespaceURI: String?,
+        qualifiedName qName: String?
+    ) {
+        let element = elementName.lowercased()
+        if currentRecord != nil, capturedElement == element {
+            let value = capturedText.trimmingCharacters(in: .whitespacesAndNewlines)
+            switch element {
+            case "title": currentRecord?.title = value
+            case "rights": currentRecord?.rights = value
+            case "id": currentRecord?.ebookID = Self.ebookID(from: value)
+            case "content":
+                if currentRecord?.author.isEmpty == true {
+                    currentRecord?.author = value
+                }
+            default: break
+            }
+            capturedElement = nil
+            capturedText = ""
+        } else if element == "name", capturedElement == "author" {
+            currentRecord?.author = capturedText.trimmingCharacters(in: .whitespacesAndNewlines)
+            capturedElement = nil
+            capturedText = ""
+        }
+
+        if element == "entry", let currentRecord {
+            records.append(currentRecord.value)
+            self.currentRecord = nil
+            capturedElement = nil
+            capturedText = ""
+        }
+        if !elementStack.isEmpty { elementStack.removeLast() }
+    }
+
+    private static func ebookID(from value: String) -> Int? {
+        guard let url = URL(string: value) else { return nil }
+        let components = url.pathComponents
+        guard let ebooksIndex = components.firstIndex(of: "ebooks"),
+              components.indices.contains(ebooksIndex + 1)
+        else { return nil }
+        let id = components[ebooksIndex + 1].split(separator: ".").first
+        return id.flatMap { Int($0) }
+    }
+
+    private struct ParsedRecord {
+        var title = ""
+        var author = ""
+        var rights = ""
+        var ebookID: Int?
+
+        var value: ProjectGutenbergRecord {
+            ProjectGutenbergRecord(title: title, author: author, rights: rights, ebookID: ebookID)
+        }
+    }
 }
