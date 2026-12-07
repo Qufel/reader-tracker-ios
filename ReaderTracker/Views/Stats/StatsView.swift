@@ -1,4 +1,5 @@
 import SwiftUI
+import Charts
 
 struct StatsView: View {
     let vm: LibraryViewModel
@@ -23,27 +24,37 @@ struct StatsView: View {
                     .pickerStyle(.segmented)
 
                     LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
-                        MockStatCard(title: "Finished", value: "\(stats.finishedCount)", icon: "checkmark.circle.fill", tint: AppColors.primary)
+                        MockStatCard(title: "Books Finished", value: "\(stats.finishedBooksCount)", icon: "checkmark.circle.fill", tint: AppColors.primary)
                         MockStatCard(title: "Pages Read", value: "\(stats.pagesRead)", icon: "book.pages.fill", tint: AppColors.primary)
-                        MockStatCard(title: "Audio Minutes", value: "\(stats.audioMinutes)", icon: "headphones", tint: AppColors.secondary)
-                        MockStatCard(title: "Reading Streak", value: "\(stats.readingStreakDays) days", icon: "flame.fill", tint: AppColors.primary)
+                        MockStatCard(title: "Audiobooks Finished", value: "\(stats.finishedAudiobooksCount)", icon: "checkmark.circle.fill", tint: AppColors.secondary)
+                        MockStatCard(title: "Minutes Listened", value: "\(stats.audioMinutes)", icon: "headphones", tint: AppColors.secondary)
+                        MockStatCard(title: "Activity Streak", value: "\(stats.readingStreakDays) days", icon: "flame.fill", tint: AppColors.primary)
                     }
 
                     SectionHeader(title: "Reading Activity")
-                    HStack(alignment: .bottom, spacing: 8) {
+                    Chart {
                         ForEach(stats.activity) { bucket in
-                            VStack {
-                                Spacer()
-                                RoundedRectangle(cornerRadius: 5)
-                                    .fill(.tint)
-                                    .frame(maxWidth: .infinity)
-                                    .frame(height: CGFloat(activityHeight(for: bucket)))
-                                Text(bucket.label).font(.caption2).lineLimit(1)
-                            }
-                            .frame(height: 86)
+                            BarMark(
+                                x: .value("Period", bucket.label),
+                                y: .value("Pages read", bucket.pagesRead)
+                            )
+                            .foregroundStyle(by: .value("Activity", "Pages read"))
+                            .position(by: .value("Activity", "Pages read"))
+
+                            BarMark(
+                                x: .value("Period", bucket.label),
+                                y: .value("Minutes listened", bucket.audioMinutes)
+                            )
+                            .foregroundStyle(by: .value("Activity", "Minutes listened"))
+                            .position(by: .value("Activity", "Minutes listened"))
                         }
                     }
-                    .frame(height: 100, alignment: .bottom)
+                    .chartForegroundStyleScale([
+                        "Pages read": AppColors.primary,
+                        "Minutes listened": AppColors.secondary
+                    ])
+                    .chartLegend(position: .bottom, alignment: .leading)
+                    .frame(height: 220)
                     .padding()
                     .background(.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
 
@@ -62,11 +73,6 @@ struct StatsView: View {
             .navigationTitle("Stats")
         }
     }
-    private func activityHeight(for bucket: ActivityBucket) -> CGFloat {
-        let maximum = max(stats.activity.map(\.amount).max() ?? 1, 1)
-        return 12 + (CGFloat(bucket.amount) / CGFloat(maximum) * 58)
-    }
-
 }
 
 #Preview {

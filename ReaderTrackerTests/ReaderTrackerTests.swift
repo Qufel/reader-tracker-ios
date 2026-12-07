@@ -709,24 +709,35 @@ struct ReaderTrackerTests {
     @Test func statsCalculateWithinCalendarWeek() {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 0)!
-        let title = Title(
-            id: TitleID(source: .custom, value: "stats"),
-            name: "Stats", author: "Author", format: .print,
-            total: 100, cover: .color(hex: "#000000"))
+        let bookID = TitleID(source: .custom, value: "stats-book")
+        let audiobookID = TitleID(source: .custom, value: "stats-audiobook")
+        let title = Title(id: bookID, name: "Stats", author: "Author", format: .print,
+                          total: 100, cover: .color(hex: "#000000"))
+        let audiobook = Title(id: audiobookID, name: "Stats audio", author: "Author", format: .audio,
+                              total: 10_000, cover: .color(hex: "#000000"))
         let monday = calendar.date(from: DateComponents(year: 2026, month: 11, day: 23))!
         let sunday = calendar.date(from: DateComponents(year: 2026, month: 11, day: 29))!
         let library = Library(
-            titles: [title],
-            entries: [LibraryEntry(titleID: title.id, status: .inProgress)],
+            titles: [title, audiobook],
+            entries: [
+                LibraryEntry(titleID: title.id, status: .finished),
+                LibraryEntry(titleID: audiobook.id, status: .finished)
+            ],
             sessions: [
                 Session(titleID: title.id, date: monday, amount: 20),
+                Session(titleID: audiobook.id, date: monday, amount: 120),
                 Session(titleID: title.id, date: sunday, amount: 30),
                 Session(titleID: title.id, date: calendar.date(byAdding: .day, value: -8, to: monday)!, amount: 500)
             ])
 
         let stats = StatsCalculator().calculate(library: library, period: .week, now: monday, calendar: calendar)
 
+        #expect(stats.finishedBooksCount == 1)
+        #expect(stats.finishedAudiobooksCount == 1)
         #expect(stats.pagesRead == 20)
+        #expect(stats.audioMinutes == 2)
+        #expect(stats.activity.first?.pagesRead == 20)
+        #expect(stats.activity.first?.audioMinutes == 2)
     }
 
     @Test func openLibrarySearchMapsDocumentToPrintTitle() async throws {
