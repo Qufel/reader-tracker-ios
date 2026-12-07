@@ -231,6 +231,55 @@ private final class MockInternetArchiveSearchURLProtocol: URLProtocol, @unchecke
     override func stopLoading() {}
 }
 
+private final class MockLibriVoxSearchURLProtocol: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let body: Data
+        switch request.url?.host {
+        case "openlibrary.org":
+            body = Data(
+                """
+                {"docs":[{
+                  "key":"/works/OL700004W",
+                  "title":"Letters of Two Brides",
+                  "author_name":["Honoré de Balzac"]
+                }]}
+                """.utf8
+            )
+        case "librivox.org":
+            body = Data(
+                """
+                <xml><books><book>
+                  <id>52</id>
+                  <title>Letters of Two Brides</title>
+                  <totaltime>9:09:20</totaltime>
+                  <totaltimesecs>32960</totaltimesecs>
+                  <url_iarchive>https://archive.org/details/letters_brides_0709_librivox</url_iarchive>
+                  <authors><author><first_name>Honoré de</first_name><last_name>Balzac</last_name></author></authors>
+                </book></books></xml>
+                """.utf8
+            )
+        case "archive.org":
+            body = Data(#"{"response":{"docs":[]}}"#.utf8)
+        default:
+            body = Data(#"{"resultCount":0,"results":[]}"#.utf8)
+        }
+        guard let url = request.url,
+              let response = HTTPURLResponse(url: url, statusCode: 200,
+                                             httpVersion: nil, headerFields: nil) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            return
+        }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: body)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+}
+
 private final class MockArchiveMetadataURLProtocol: URLProtocol, @unchecked Sendable {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -701,6 +750,7 @@ struct ReaderTrackerTests {
         let session = URLSession(configuration: configuration)
         let provider = AudiobookSearchProvider(
             books: OpenLibrarySearchProvider(session: session),
+            libriVox: LibriVoxDurationProvider(session: session),
             internetArchive: InternetArchiveAudiobookSearchProvider(session: session),
             iTunes: ITunesAudiobookSearchProvider(session: session)
         )
@@ -731,6 +781,7 @@ struct ReaderTrackerTests {
         let session = URLSession(configuration: configuration)
         let provider = AudiobookSearchProvider(
             books: OpenLibrarySearchProvider(session: session),
+            libriVox: LibriVoxDurationProvider(session: session),
             internetArchive: InternetArchiveAudiobookSearchProvider(session: session),
             iTunes: ITunesAudiobookSearchProvider(session: session)
         )
@@ -748,6 +799,7 @@ struct ReaderTrackerTests {
         let session = URLSession(configuration: configuration)
         let provider = AudiobookSearchProvider(
             books: OpenLibrarySearchProvider(session: session),
+            libriVox: LibriVoxDurationProvider(session: session),
             internetArchive: InternetArchiveAudiobookSearchProvider(session: session),
             iTunes: ITunesAudiobookSearchProvider(session: session)
         )
@@ -758,6 +810,25 @@ struct ReaderTrackerTests {
         #expect(audiobook.id == TitleID(source: .libriVox, value: "archive_librivox_sample"))
         #expect(audiobook.year == 2021)
         #expect(audiobook.total == 7_200)
+    }
+
+    @Test func audiobookSearchPrefersLibriVoxFullAudioOverITunesPreview() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [MockLibriVoxSearchURLProtocol.self]
+        let session = URLSession(configuration: configuration)
+        let provider = AudiobookSearchProvider(
+            books: OpenLibrarySearchProvider(session: session),
+            libriVox: LibriVoxDurationProvider(session: session),
+            internetArchive: InternetArchiveAudiobookSearchProvider(session: session),
+            iTunes: ITunesAudiobookSearchProvider(session: session)
+        )
+
+        let titles = try await provider.search(query: "Letters of Two Brides")
+        let audiobooks = titles.filter { $0.format == .audio }
+
+        #expect(audiobooks.count == 1)
+        #expect(audiobooks.first?.id == TitleID(source: .libriVox, value: "letters_brides_0709_librivox"))
+        #expect(audiobooks.first?.total == 32_960)
     }
 
     @Test func internetArchivePlaybackFindsOrderedFullAudiobookChapters() async throws {

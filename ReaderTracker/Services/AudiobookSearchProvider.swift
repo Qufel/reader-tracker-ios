@@ -363,12 +363,37 @@ public struct LibriVoxDurationProvider {
         self.session = session
     }
 
+    public func search(query: String) async throws -> [LibriVoxAudiobook] {
+        let records = try await fetchRecords(query: query)
+        return records.compactMap { record in
+            guard let identifier = record.archiveIdentifier else { return nil }
+            return LibriVoxAudiobook(
+                identifier: identifier,
+                title: record.title,
+                author: record.displayAuthor,
+                duration: record.durationSeconds ?? 0
+            )
+        }
+    }
+
     public func duration(for title: Title) async throws -> Int {
+        let matchingRecords = try await fetchRecords(query: title.name)
+            .filter { Self.matches($0, title: title) }
+            .sorted { lhs, rhs in
+                Self.matchScore(lhs, title: title) > Self.matchScore(rhs, title: title)
+            }
+        guard let duration = matchingRecords.compactMap(\.durationSeconds).first(where: { $0 > 0 }) else {
+            throw ProviderError.noMatchingAudiobook
+        }
+        return duration
+    }
+
+    private func fetchRecords(query: String) async throws -> [LibriVoxRecord] {
         guard var components = URLComponents(string: "https://librivox.org/api/feed/audiobooks/") else {
             throw ProviderError.requestFailed
         }
         components.queryItems = [
-            URLQueryItem(name: "title", value: title.name),
+            URLQueryItem(name: "title", value: query),
             URLQueryItem(name: "format", value: "xml"),
             URLQueryItem(name: "extended", value: "1"),
             URLQueryItem(name: "fields", value: "id,title,totaltime,totaltimesecs,authors,url_iarchive"),
@@ -394,16 +419,7 @@ public struct LibriVoxDurationProvider {
             throw ProviderError.requestFailed
         }
 
-        let records = try Self.decodeRecords(from: data)
-        let matchingRecords = records
-            .filter { Self.matches($0, title: title) }
-            .sorted { lhs, rhs in
-                Self.matchScore(lhs, title: title) > Self.matchScore(rhs, title: title)
-            }
-        guard let duration = matchingRecords.compactMap(\.durationSeconds).first(where: { $0 > 0 }) else {
-            throw ProviderError.noMatchingAudiobook
-        }
-        return duration
+        return try Self.decodeRecords(from: data)
     }
 
     private static func decodeRecords(from data: Data) throws -> [LibriVoxRecord] {
@@ -469,6 +485,20 @@ public struct LibriVoxDurationProvider {
     }
 }
 
+public struct LibriVoxAudiobook: Equatable, Sendable {
+    public let identifier: String
+    public let title: String
+    public let author: String
+    public let duration: Int
+
+    public init(identifier: String, title: String, author: String, duration: Int) {
+        self.identifier = identifier
+        self.title = title
+        self.author = author
+        self.duration = duration
+    }
+}
+
 public struct AudiobookSearchProvider: TitleSearchProvider {
     public enum ProviderError: LocalizedError {
         case catalogsUnavailable(archive: String, store: String)
@@ -482,15 +512,18 @@ public struct AudiobookSearchProvider: TitleSearchProvider {
     }
 
     private let books: OpenLibrarySearchProvider
+    private let libriVox: LibriVoxDurationProvider
     private let internetArchive: InternetArchiveAudiobookSearchProvider
     private let iTunes: ITunesAudiobookSearchProvider
 
     public init(
         books: OpenLibrarySearchProvider = OpenLibrarySearchProvider(),
+        libriVox: LibriVoxDurationProvider = LibriVoxDurationProvider(),
         internetArchive: InternetArchiveAudiobookSearchProvider = InternetArchiveAudiobookSearchProvider(),
         iTunes: ITunesAudiobookSearchProvider = ITunesAudiobookSearchProvider()
     ) {
         self.books = books
+        self.libriVox = libriVox
         self.internetArchive = internetArchive
         self.iTunes = iTunes
     }
@@ -501,14 +534,35 @@ public struct AudiobookSearchProvider: TitleSearchProvider {
 
         var fullAudioTitles = bookTitles.compactMap(Self.openLibraryAudiobook(for:))
         var fullAudioIDs = Set(fullAudioTitles.map(\.id))
-        let booksWithoutKnownAudio = bookTitles.filter {
-            !($0.internetArchiveIdentifiers ?? []).contains(where: {
-                $0.localizedCaseInsensitiveContains("librivox")
-            })
-        }
 
         var archiveSearchError: Error?
-        if !booksWithoutKnownAudio.isEmpty {
+        let booksWithoutKnownFullAudio = bookTitles.filter { book in
+            !fullAudioTitles.contains { Self.matches($0, book: book) }
+        }
+        var libriVoxSearchError: Error?
+        if !booksWithoutKnownFullAudio.isEmpty {
+            do {
+                let libriVoxResults = try await libriVox.search(query: query)
+                for book in booksWithoutKnownFullAudio {
+                    guard let match = libriVoxResults.first(where: {
+                        Self.matches(book: book, candidateTitle: $0.title, candidateAuthor: $0.author)
+                    }) else { continue }
+                    let title = Self.libriVoxTitle(match, matching: book)
+                    if fullAudioIDs.insert(title.id).inserted {
+                        fullAudioTitles.append(title)
+                    }
+                }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                libriVoxSearchError = error
+            }
+        }
+
+        let booksWithoutLibriVox = bookTitles.filter { book in
+            !fullAudioTitles.contains { Self.matches($0, book: book) }
+        }
+        if !booksWithoutLibriVox.isEmpty {
             let archiveResults: [InternetArchiveAudiobook]
             do {
                 archiveResults = try await internetArchive.search(query: query)
@@ -518,7 +572,7 @@ public struct AudiobookSearchProvider: TitleSearchProvider {
                 archiveSearchError = error
                 archiveResults = []
             }
-            for book in booksWithoutKnownAudio {
+            for book in booksWithoutLibriVox {
                 guard let match = archiveResults.first(where: {
                     Self.matches(book: book, candidateTitle: $0.title, candidateAuthor: $0.author)
                 }) else { continue }
@@ -546,9 +600,17 @@ public struct AudiobookSearchProvider: TitleSearchProvider {
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
-                guard let archiveSearchError else { throw error }
+                guard let archiveSearchError else {
+                    if let libriVoxSearchError {
+                        throw ProviderError.catalogsUnavailable(
+                            archive: libriVoxSearchError.localizedDescription,
+                            store: error.localizedDescription
+                        )
+                    }
+                    throw error
+                }
                 throw ProviderError.catalogsUnavailable(
-                    archive: archiveSearchError.localizedDescription,
+                    archive: "\(libriVoxSearchError?.localizedDescription ?? "") \(archiveSearchError.localizedDescription)",
                     store: error.localizedDescription
                 )
             }
@@ -589,6 +651,19 @@ public struct AudiobookSearchProvider: TitleSearchProvider {
             name: book.name,
             author: audio.author == "Unknown author" ? book.author : audio.author,
             year: audio.year ?? book.year,
+            format: .audio,
+            total: audio.duration,
+            summary: book.summary,
+            cover: book.cover
+        )
+    }
+
+    private static func libriVoxTitle(_ audio: LibriVoxAudiobook, matching book: Title) -> Title {
+        Title(
+            id: TitleID(source: .libriVox, value: audio.identifier),
+            name: book.name,
+            author: audio.author == "Unknown author" ? book.author : audio.author,
+            year: book.year,
             format: .audio,
             total: audio.duration,
             summary: book.summary,
@@ -796,6 +871,16 @@ private struct LibriVoxRecord: Decodable {
               let url = URL(string: archiveURL)
         else { return nil }
         return url.pathComponents.last(where: { $0 != "details" })
+    }
+
+    var displayAuthor: String {
+        guard let authors, !authors.isEmpty else { return "Unknown author" }
+        return authors.map {
+            [$0.firstName, $0.lastName]
+                .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+                .joined(separator: " ")
+        }.filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
     enum CodingKeys: String, CodingKey {
