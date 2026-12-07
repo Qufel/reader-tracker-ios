@@ -4,6 +4,7 @@ struct SettingsView: View {
     let vm: LibraryViewModel
     @State private var settingsVM: SettingsViewModel
     @State private var showingResetConfirmation = false
+    @AppStorage(TMDBTrailerProvider.apiKeyDefaultsKey) private var tmdbAPIKey = ""
 
     init(vm: LibraryViewModel) {
         self.vm = vm
@@ -39,6 +40,21 @@ struct SettingsView: View {
                     Button("Reset Library", role: .destructive) {
                         showingResetConfirmation = true
                     }
+                }
+
+                Section("Adaptation Trailers") {
+                    SecureField("TMDB API key", text: $tmdbAPIKey)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    if let apiSettingsURL = URL(string: "https://www.themoviedb.org/settings/api") {
+                        Link("Get a TMDB API key", destination: apiSettingsURL)
+                    }
+                    Text("Use the v3 API key, not the API Read Access Token.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    Text("This product uses the TMDB API but is not endorsed or certified by TMDB.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
 
                 Section("About") {

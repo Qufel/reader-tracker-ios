@@ -221,7 +221,7 @@ struct TitleDetailView: View {
             AudioSampleView(title: title)
         }
         .sheet(isPresented: $showingTrailer) {
-            TrailerView(title: title)
+            TrailerView(title: title, library: vm)
         }
         .sheet(isPresented: $showingLogSession) {
             LogSessionView(title: displayTitle, vm: vm)
@@ -950,22 +950,195 @@ struct AudioSampleView: View {
 
 struct TrailerView: View {
     let title: Title
+    let library: LibraryViewModel
     @Environment(\.dismiss) private var dismiss
+    @AppStorage(TMDBTrailerProvider.apiKeyDefaultsKey) private var apiKey = ""
+    @State private var searchQuery: String
+    @State private var movies: [TMDBMovie] = []
+    @State private var selectedMovieID: Int?
+    @State private var selectedMovie: TMDBMovie?
+    @State private var isLoading = false
+    @State private var errorMessage: String?
+
+    init(title: Title, library: LibraryViewModel) {
+        self.title = title
+        self.library = library
+        _searchQuery = State(initialValue: title.name)
+        _selectedMovieID = State(initialValue: library.library.adaptationMovieID(for: title.id))
+    }
 
     var body: some View {
         NavigationStack {
-            ZStack {
-                RoundedRectangle(cornerRadius: 16).fill(.black.opacity(0.9))
-                VStack(spacing: 16) {
-                    Image(systemName: "play.circle.fill").font(.system(size: 64)).foregroundStyle(.white)
-                    Text(title.name).font(.headline).foregroundStyle(.white)
-                    Text("Official audiobook trailer") .foregroundStyle(.white.opacity(0.75))
+            Group {
+                if apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    ContentUnavailableView(
+                        "TMDB API Key Required",
+                        systemImage: "key",
+                        description: Text("Add your key in Settings to find adaptations and trailers.")
+                    )
+                } else if selectedMovieID != nil {
+                    selectedAdaptation
+                } else {
+                    movieSearch
                 }
             }
-            .aspectRatio(16/9, contentMode: .fit)
-            .padding()
-            .navigationTitle("Trailer")
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
+            .navigationTitle("Adaptations")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { dismiss() }
+                }
+            }
+            .task {
+                if let selectedMovieID {
+                    await loadMovie(id: selectedMovieID)
+                } else {
+                    await searchMovies()
+                }
+            }
+        }
+    }
+
+    private var movieSearch: some View {
+        List {
+            Section {
+                TextField("Search movie title", text: $searchQuery)
+                    .onSubmit { Task { await searchMovies() } }
+                Button("Search") { Task { await searchMovies() } }
+                    .disabled(searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isLoading)
+            }
+
+            if isLoading {
+                Section { ProgressView("Searching TMDB…") }
+            } else if let errorMessage {
+                Section {
+                    Text(errorMessage).foregroundStyle(.secondary)
+                    Button("Try Again") { Task { await searchMovies() } }
+                }
+            } else if movies.isEmpty {
+                Section {
+                    Text("No movie matches found. Try another search, then choose the adaptation.")
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                Section("Choose the adaptation") {
+                    ForEach(movies) { movie in
+                        Button {
+                            select(movie)
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(movie.title).foregroundStyle(.primary)
+                                    if let year = movie.releaseYear {
+                                        Text(year).font(.caption).foregroundStyle(.secondary)
+                                    }
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.tertiary)
+                            }
+                        }
+                    }
+                }
+            }
+
+            Section {
+                Text("Movie data from TMDB. Trailer links open on YouTube.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var selectedAdaptation: some View {
+        List {
+            Section("Selected adaptation") {
+                if let selectedMovie {
+                    Text(selectedMovie.title).font(.headline)
+                    if let year = selectedMovie.releaseYear {
+                        Text(year).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                } else if isLoading {
+                    ProgressView("Loading trailers…")
+                } else if let errorMessage {
+                    Text(errorMessage).foregroundStyle(.secondary)
+                    Button("Try Again") {
+                        guard let selectedMovieID else { return }
+                        Task { await loadMovie(id: selectedMovieID) }
+                    }
+                }
+
+                Button("Choose a different adaptation") {
+                    selectedMovieID = nil
+                    selectedMovie = nil
+                    errorMessage = nil
+                    Task { await searchMovies() }
+                }
+                Button("Remove adaptation", role: .destructive) {
+                    library.updateAdaptationMovie(nil, for: title.id)
+                    selectedMovieID = nil
+                    selectedMovie = nil
+                    errorMessage = nil
+                    Task { await searchMovies() }
+                }
+            }
+
+            if let selectedMovie {
+                if selectedMovie.trailers.isEmpty {
+                    Section {
+                        Text("TMDB has no YouTube trailer for this adaptation.")
+                            .foregroundStyle(.secondary)
+                    }
+                } else {
+                    Section("Trailers") {
+                        ForEach(selectedMovie.trailers) { video in
+                            if let url = video.youtubeURL {
+                                Link(destination: url) {
+                                    Label(video.name, systemImage: "play.rectangle")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @MainActor
+    private func searchMovies() async {
+        let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return }
+        isLoading = true
+        errorMessage = nil
+        defer { isLoading = false }
+        do {
+            movies = try await TMDBTrailerProvider(apiKey: apiKey).searchMovies(query: query)
+        } catch {
+            guard !Task.isCancelled else { return }
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    @MainActor
+    private func select(_ movie: TMDBMovie) {
+        library.updateAdaptationMovie(movie.id, for: title.id)
+        selectedMovieID = movie.id
+        selectedMovie = nil
+        errorMessage = nil
+        Task { await loadMovie(id: movie.id) }
+    }
+
+    @MainActor
+    private func loadMovie(id: Int) async {
+        isLoading = true
+        errorMessage = nil
+        defer { isLoading = false }
+        do {
+            selectedMovie = try await TMDBTrailerProvider(apiKey: apiKey).movie(id: id)
+        } catch {
+            guard !Task.isCancelled else { return }
+            errorMessage = error.localizedDescription
         }
     }
 }

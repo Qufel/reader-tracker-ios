@@ -696,7 +696,8 @@ struct ReaderTrackerTests {
         let library = Library(
             titles: [title],
             entries: [LibraryEntry(titleID: title.id, startedAt: date)],
-            sessions: [Session(titleID: title.id, date: date, amount: 10)])
+            sessions: [Session(titleID: title.id, date: date, amount: 10)],
+            adaptationMovieIDs: [title.id: 123])
 
         let store = JSONLibraryStore(url: url)
         try store.save(library)
@@ -704,6 +705,14 @@ struct ReaderTrackerTests {
 
         #expect(loaded == library)
         try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+    }
+
+    @Test func olderLibraryFilesDefaultToNoAdaptationSelections() throws {
+        let data = Data(#"{"titles":[],"entries":[],"sessions":[]}"#.utf8)
+
+        let library = try JSONDecoder().decode(Library.self, from: data)
+
+        #expect(library.adaptationMovieIDs.isEmpty)
     }
 
     @Test func statsCalculateWithinCalendarWeek() {

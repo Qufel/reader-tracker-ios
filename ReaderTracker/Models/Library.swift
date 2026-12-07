@@ -7,20 +7,24 @@ public struct Library: Codable, Equatable, Sendable {
     public var recentTitles: [Title]
     public var recentSearches: [String]
     public var removedTitleIDs: [TitleID]
+    public var adaptationMovieIDs: [TitleID: Int]
 
     public init(titles: [Title] = [], entries: [LibraryEntry] = [],
                 sessions: [Session] = [], appearance: Appearance = .system,
                 recentTitles: [Title] = [], recentSearches: [String] = [],
-                removedTitleIDs: [TitleID] = []) {
+                removedTitleIDs: [TitleID] = [],
+                adaptationMovieIDs: [TitleID: Int] = [:]) {
         self.titles = titles; self.entries = entries
         self.sessions = sessions; self.appearance = appearance
         self.recentTitles = recentTitles
         self.recentSearches = recentSearches
         self.removedTitleIDs = removedTitleIDs
+        self.adaptationMovieIDs = adaptationMovieIDs
     }
 
     private enum CodingKeys: String, CodingKey {
-        case titles, entries, sessions, appearance, recentTitles, recentSearches, removedTitleIDs
+        case titles, entries, sessions, appearance, recentTitles, recentSearches
+        case removedTitleIDs, adaptationMovieIDs
     }
 
     public init(from decoder: Decoder) throws {
@@ -32,6 +36,9 @@ public struct Library: Codable, Equatable, Sendable {
         recentTitles = try container.decodeIfPresent([Title].self, forKey: .recentTitles) ?? []
         recentSearches = try container.decodeIfPresent([String].self, forKey: .recentSearches) ?? []
         removedTitleIDs = try container.decodeIfPresent([TitleID].self, forKey: .removedTitleIDs) ?? []
+        adaptationMovieIDs = try container.decodeIfPresent(
+            [TitleID: Int].self, forKey: .adaptationMovieIDs
+        ) ?? [:]
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -43,6 +50,11 @@ public struct Library: Codable, Equatable, Sendable {
         try container.encode(recentTitles, forKey: .recentTitles)
         try container.encode(recentSearches, forKey: .recentSearches)
         try container.encode(removedTitleIDs, forKey: .removedTitleIDs)
+        try container.encode(adaptationMovieIDs, forKey: .adaptationMovieIDs)
+    }
+
+    public func adaptationMovieID(for id: TitleID) -> Int? {
+        adaptationMovieIDs[id]
     }
 
     public func entry(for id: TitleID) -> LibraryEntry? {

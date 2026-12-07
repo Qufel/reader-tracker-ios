@@ -138,6 +138,15 @@ public final class LibraryViewModel {
         if didUpdate { save() }
     }
 
+    public func updateAdaptationMovie(_ movieID: Int?, for id: TitleID) {
+        if let movieID {
+            library.adaptationMovieIDs[id] = movieID
+        } else {
+            library.adaptationMovieIDs.removeValue(forKey: id)
+        }
+        save()
+    }
+
     @discardableResult
     public func logSession(atPosition position: Int, for title: Title, date: Date = .now) -> Bool {
         guard position > 0 else { return false }
