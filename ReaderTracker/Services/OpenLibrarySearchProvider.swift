@@ -45,8 +45,11 @@ public struct OpenLibrarySearchProvider: TitleSearchProvider {
 
         try await OpenLibraryRequestGate.shared.waitForTurn()
 
-        var request = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 20)
-        request.setValue("ReaderTracker/1.0 (open library integration)", forHTTPHeaderField: "User-Agent")
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        request.setValue(
+            "ReaderTracker/1.0 (qufel903@gmail.com)",
+            forHTTPHeaderField: "User-Agent"
+        )
 
         let data: Data
         let response: URLResponse

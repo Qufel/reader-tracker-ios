@@ -77,7 +77,7 @@ public struct InternetArchiveAudiobookSearchProvider {
         ]
         guard let url = components.url else { throw ProviderError.requestFailed }
 
-        let data = try await requestData(url)
+        let data = try await requestData(url, lifetime: .oneDay)
         let response: ArchiveSearchResponse
         do {
             response = try JSONDecoder().decode(ArchiveSearchResponse.self, from: data)
@@ -118,7 +118,7 @@ public struct InternetArchiveAudiobookSearchProvider {
         guard let url = URL(string: "https://archive.org/metadata/\(identifier)") else {
             throw ProviderError.requestFailed
         }
-        let data = try await requestData(url)
+        let data = try await requestData(url, lifetime: .thirtyDays)
         do {
             return try JSONDecoder().decode(ArchiveMetadata.self, from: data)
         } catch is DecodingError {
@@ -156,25 +156,20 @@ public struct InternetArchiveAudiobookSearchProvider {
         return chapterFiles
     }
 
-    private func requestData(_ url: URL) async throws -> Data {
-        var request = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 30)
-        request.setValue("ReaderTracker/1.0", forHTTPHeaderField: "User-Agent")
-
-        let data: Data
-        let response: URLResponse
+    private func requestData(_ url: URL, lifetime: AudiobookAPICacheLifetime) async throws -> Data {
         do {
-            (data, response) = try await session.data(for: request)
-        } catch {
-            if error is CancellationError { throw error }
+            return try await audiobookAPIData(
+                from: url,
+                service: .internetArchive,
+                lifetime: lifetime,
+                timeout: 30,
+                session: session
+            )
+        } catch AudiobookAPIRequestError.requestFailed {
             throw ProviderError.requestFailed
-        }
-        guard let http = response as? HTTPURLResponse else {
+        } catch AudiobookAPIRequestError.invalidResponse {
             throw ProviderError.invalidResponse
         }
-        guard (200...299).contains(http.statusCode) else {
-            throw ProviderError.requestFailed
-        }
-        return data
     }
 
     private static func durationInSeconds(_ value: String?) -> Int {
@@ -290,22 +285,19 @@ public struct ITunesAudiobookSearchProvider {
     }
 
     private func results(from url: URL) async throws -> [ITunesResult] {
-        var request = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 20)
-        request.setValue("ReaderTracker/1.0", forHTTPHeaderField: "User-Agent")
-
         let data: Data
-        let response: URLResponse
         do {
-            (data, response) = try await session.data(for: request)
-        } catch {
-            if error is CancellationError { throw error }
+            data = try await audiobookAPIData(
+                from: url,
+                service: .itunes,
+                lifetime: .oneDay,
+                timeout: 20,
+                session: session
+            )
+        } catch AudiobookAPIRequestError.requestFailed {
             throw ProviderError.requestFailed
-        }
-        guard let http = response as? HTTPURLResponse else {
+        } catch AudiobookAPIRequestError.invalidResponse {
             throw ProviderError.invalidResponse
-        }
-        guard (200...299).contains(http.statusCode) else {
-            throw ProviderError.requestFailed
         }
 
         let decoded: ITunesResponse
@@ -401,22 +393,19 @@ public struct LibriVoxDurationProvider {
         ]
         guard let url = components.url else { throw ProviderError.requestFailed }
 
-        var request = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 20)
-        request.setValue("ReaderTracker/1.0", forHTTPHeaderField: "User-Agent")
-
         let data: Data
-        let response: URLResponse
         do {
-            (data, response) = try await session.data(for: request)
-        } catch {
-            if error is CancellationError { throw error }
+            data = try await audiobookAPIData(
+                from: url,
+                service: .libriVox,
+                lifetime: .oneDay,
+                timeout: 20,
+                session: session
+            )
+        } catch AudiobookAPIRequestError.requestFailed {
             throw ProviderError.requestFailed
-        }
-        guard let http = response as? HTTPURLResponse else {
+        } catch AudiobookAPIRequestError.invalidResponse {
             throw ProviderError.invalidResponse
-        }
-        guard (200...299).contains(http.statusCode) else {
-            throw ProviderError.requestFailed
         }
 
         return try Self.decodeRecords(from: data)
@@ -1073,4 +1062,188 @@ private struct ITunesResult: Decodable {
         case trackTimeMillis
         case collectionTimeMillis
     }
+}
+
+private enum AudiobookAPIRequestError: Error {
+    case requestFailed
+    case invalidResponse
+}
+
+private enum AudiobookAPICacheLifetime {
+    case oneDay
+    case thirtyDays
+
+    var interval: TimeInterval {
+        switch self {
+        case .oneDay: 24 * 60 * 60
+        case .thirtyDays: 30 * 24 * 60 * 60
+        }
+    }
+}
+
+private enum AudiobookAPIService: String {
+    case internetArchive
+    case itunes
+    case libriVox
+
+    var minimumRequestInterval: TimeInterval {
+        switch self {
+        case .internetArchive, .libriVox: 1
+        case .itunes: 3
+        }
+    }
+
+    var maximumStaleCacheAge: TimeInterval {
+        switch self {
+        case .internetArchive, .libriVox: 30 * 24 * 60 * 60
+        case .itunes: 24 * 60 * 60
+        }
+    }
+}
+
+private actor AudiobookAPIResponseCache {
+    static let shared = AudiobookAPIResponseCache()
+
+    private struct Entry: Codable {
+        let data: Data
+        let cachedAt: Date
+    }
+
+    private let directory: URL
+
+    init(directory: URL? = nil) {
+        if let directory {
+            self.directory = directory
+        } else {
+            let cacheDirectory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+                ?? FileManager.default.temporaryDirectory
+            self.directory = cacheDirectory.appendingPathComponent(
+                "ReaderTracker/AudiobookAPI/v1",
+                isDirectory: true
+            )
+        }
+        try? FileManager.default.createDirectory(at: self.directory, withIntermediateDirectories: true)
+    }
+
+    func load(_ url: URL, maxAge: TimeInterval) -> Data? {
+        guard let entry = readEntry(for: url),
+              Date.now.timeIntervalSince(entry.cachedAt) <= maxAge
+        else { return nil }
+        return entry.data
+    }
+
+    func save(_ data: Data, for url: URL) {
+        guard data.count <= 5 * 1024 * 1024 else { return }
+        let entry = Entry(data: data, cachedAt: .now)
+        guard let encoded = try? JSONEncoder().encode(entry) else { return }
+        try? encoded.write(to: fileURL(for: url), options: .atomic)
+        pruneIfNeeded()
+    }
+
+    private func readEntry(for url: URL) -> Entry? {
+        guard let encoded = try? Data(contentsOf: fileURL(for: url)) else { return nil }
+        return try? JSONDecoder().decode(Entry.self, from: encoded)
+    }
+
+    private func pruneIfNeeded() {
+        guard let files = try? FileManager.default.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ), files.count > 500 else { return }
+
+        let oldestFirst = files.sorted {
+            let lhsDate = (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            let rhsDate = (try? $1.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            return lhsDate < rhsDate
+        }
+        for file in oldestFirst.prefix(files.count - 500) {
+            try? FileManager.default.removeItem(at: file)
+        }
+    }
+
+    private func fileURL(for url: URL) -> URL {
+        var hash: UInt64 = 14_695_981_039_346_656_037
+        for byte in url.absoluteString.utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 1_099_511_628_211
+        }
+        return directory.appendingPathComponent(String(format: "%016llx", hash)).appendingPathExtension("json")
+    }
+}
+
+private actor AudiobookAPIRequestGate {
+    static let shared = AudiobookAPIRequestGate()
+
+    private var nextAllowedRequest: [AudiobookAPIService: Date] = [:]
+
+    func waitForTurn(for service: AudiobookAPIService) async throws {
+        let now = Date.now
+        let next = nextAllowedRequest[service] ?? .distantPast
+        let delay = max(0, next.timeIntervalSince(now))
+        nextAllowedRequest[service] = max(now, next).addingTimeInterval(service.minimumRequestInterval)
+        if delay > 0 {
+            try await Task.sleep(for: .seconds(delay))
+        }
+    }
+
+    func pause(_ service: AudiobookAPIService, for seconds: TimeInterval) {
+        nextAllowedRequest[service] = Date.now.addingTimeInterval(max(seconds, 1))
+    }
+}
+
+private func audiobookAPIData(
+    from url: URL,
+    service: AudiobookAPIService,
+    lifetime: AudiobookAPICacheLifetime,
+    timeout: TimeInterval,
+    session: URLSession
+) async throws -> Data {
+    let cache = AudiobookAPIResponseCache.shared
+    if let cached = await cache.load(url, maxAge: lifetime.interval) {
+        return cached
+    }
+
+    try await AudiobookAPIRequestGate.shared.waitForTurn(for: service)
+    var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
+    request.setValue("ReaderTracker/1.0", forHTTPHeaderField: "User-Agent")
+
+    let data: Data
+    let response: URLResponse
+    do {
+        (data, response) = try await session.data(for: request)
+    } catch {
+        if error is CancellationError { throw error }
+        if let stale = await cache.load(url, maxAge: service.maximumStaleCacheAge) {
+            return stale
+        }
+        throw AudiobookAPIRequestError.requestFailed
+    }
+    guard let http = response as? HTTPURLResponse else {
+        throw AudiobookAPIRequestError.invalidResponse
+    }
+    guard (200...299).contains(http.statusCode) else {
+        if http.statusCode == 429 || http.statusCode == 503 {
+            await AudiobookAPIRequestGate.shared.pause(
+                service,
+                for: retryAfterInterval(from: http) ?? 60
+            )
+        }
+        if let stale = await cache.load(url, maxAge: service.maximumStaleCacheAge) {
+            return stale
+        }
+        throw AudiobookAPIRequestError.requestFailed
+    }
+
+    await cache.save(data, for: url)
+    return data
+}
+
+private func retryAfterInterval(from response: HTTPURLResponse) -> TimeInterval? {
+    guard let value = response.value(forHTTPHeaderField: "Retry-After") else { return nil }
+    if let seconds = TimeInterval(value) { return seconds }
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.dateFormat = "EEE',' dd MMM yyyy HH:mm:ss z"
+    return formatter.date(from: value)?.timeIntervalSinceNow
 }
