@@ -98,17 +98,48 @@ public struct InternetArchiveAudiobookSearchProvider {
     }
 
     public func audioURLs(for identifier: String) async throws -> [URL] {
+        let metadata = try await metadata(for: identifier)
+        return chapterURLs(from: metadata, identifier: identifier)
+    }
+
+    public func duration(for identifier: String) async throws -> Int? {
+        let metadata = try await metadata(for: identifier)
+        if let runtime = metadata.metadata?.runtime {
+            let duration = Self.durationInSeconds(runtime)
+            if duration > 0 { return duration }
+        }
+
+        let files = chapterFiles(in: metadata)
+        let duration = files.compactMap(\.length).reduce(0) { total, value in
+            total + max(0, Int((Double(value) ?? 0).rounded()))
+        }
+        return duration > 0 ? duration : nil
+    }
+
+    private func metadata(for identifier: String) async throws -> ArchiveMetadata {
         guard let url = URL(string: "https://archive.org/metadata/\(identifier)") else {
             throw ProviderError.requestFailed
         }
         let data = try await requestData(url)
-        let metadata: ArchiveMetadata
         do {
-            metadata = try JSONDecoder().decode(ArchiveMetadata.self, from: data)
+            return try JSONDecoder().decode(ArchiveMetadata.self, from: data)
         } catch is DecodingError {
             throw ProviderError.invalidResponse
         }
+    }
 
+    private func chapterURLs(from metadata: ArchiveMetadata, identifier: String) -> [URL] {
+        chapterFiles(in: metadata)
+            .compactMap(\.name)
+            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+            .compactMap { filename in
+                var components = URLComponents(string: "https://archive.org")
+                components?.path = "/download/\(identifier)/\(filename)"
+                return components?.url
+            }
+    }
+
+    private func chapterFiles(in metadata: ArchiveMetadata) -> [ArchiveFile] {
         let mp3Files = metadata.files.filter { file in
             guard let name = file.name?.lowercased(),
                   name.hasSuffix(".mp3"),
@@ -124,15 +155,7 @@ public struct InternetArchiveAudiobookSearchProvider {
                 return !["_32kb.mp3", "_128kb.mp3", "_256kb.mp3"].contains(where: name.hasSuffix)
             }
             : preferredFiles
-
         return chapterFiles
-            .compactMap(\.name)
-            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-            .compactMap { filename in
-                var components = URLComponents(string: "https://archive.org")
-                components?.path = "/download/\(identifier)/\(filename)"
-                return components?.url
-            }
     }
 
     private func requestData(_ url: URL) async throws -> Data {
@@ -159,9 +182,13 @@ public struct InternetArchiveAudiobookSearchProvider {
     private static func durationInSeconds(_ value: String?) -> Int {
         guard let value else { return 0 }
         if let seconds = Int(value), seconds >= 0 { return seconds }
-        let components = value.split(separator: ":").compactMap { Int($0) }
+        if let seconds = Double(value), seconds >= 0 { return Int(seconds.rounded()) }
+        let components = value.split(separator: ":")
         guard !components.isEmpty else { return 0 }
-        return components.suffix(3).reduce(0) { $0 * 60 + $1 }
+        return components.suffix(3).reduce(0) { total, component in
+            guard let value = Double(component), value >= 0 else { return 0 }
+            return total * 60 + Int(value.rounded())
+        }
     }
 }
 
@@ -204,6 +231,42 @@ public struct ITunesAudiobookSearchProvider {
         }
         guard let url = components.url else { throw ProviderError.requestFailed }
 
+        let results = try await results(from: url)
+        return results.compactMap { result in
+            guard let trackID = result.trackID ?? result.collectionID,
+                  let title = (result.trackName ?? result.collectionName)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines),
+                  !title.isEmpty,
+                  let previewString = result.previewURL,
+                  let previewURL = URL(string: previewString),
+                  previewURL.scheme == "https"
+            else { return nil }
+            return ITunesAudiobook(
+                trackID: trackID,
+                title: title,
+                author: result.artistName ?? "Unknown author",
+                artworkURL: result.artworkURL.flatMap(URL.init(string:)),
+                previewURL: previewURL,
+                duration: max(0, (result.trackTimeMillis ?? result.collectionTimeMillis ?? 0) / 1_000)
+            )
+        }
+    }
+
+    public func duration(for trackID: String) async throws -> Int? {
+        guard var components = URLComponents(string: "https://itunes.apple.com/lookup") else {
+            throw ProviderError.requestFailed
+        }
+        components.queryItems = [
+            URLQueryItem(name: "id", value: trackID),
+            URLQueryItem(name: "entity", value: "audiobook")
+        ]
+        guard let url = components.url else { throw ProviderError.requestFailed }
+        guard let result = try await results(from: url).first else { return nil }
+        let duration = (result.trackTimeMillis ?? result.collectionTimeMillis ?? 0) / 1_000
+        return duration > 0 ? duration : nil
+    }
+
+    private func results(from url: URL) async throws -> [ITunesResult] {
         var request = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 20)
         request.setValue("ReaderTracker/1.0", forHTTPHeaderField: "User-Agent")
 
@@ -228,24 +291,7 @@ public struct ITunesAudiobookSearchProvider {
         } catch is DecodingError {
             throw ProviderError.invalidResponse
         }
-        return decoded.results.compactMap { result in
-            guard let trackID = result.trackID ?? result.collectionID,
-                  let title = (result.trackName ?? result.collectionName)?
-                    .trimmingCharacters(in: .whitespacesAndNewlines),
-                  !title.isEmpty,
-                  let previewString = result.previewURL,
-                  let previewURL = URL(string: previewString),
-                  previewURL.scheme == "https"
-            else { return nil }
-            return ITunesAudiobook(
-                trackID: trackID,
-                title: title,
-                author: result.artistName ?? "Unknown author",
-                artworkURL: result.artworkURL.flatMap(URL.init(string:)),
-                previewURL: previewURL,
-                duration: max(0, (result.trackTimeMillis ?? result.collectionTimeMillis ?? 0) / 1_000)
-            )
-        }
+        return decoded.results
     }
 }
 
@@ -492,11 +538,51 @@ private struct ArchiveSearchDocument: Decodable {
 
 private struct ArchiveMetadata: Decodable {
     let files: [ArchiveFile]
+    let metadata: ArchiveMetadataDetails?
+}
+
+private struct ArchiveMetadataDetails: Decodable {
+    let runtime: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case runtime
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        if let value = try? container.decode(String.self, forKey: .runtime) {
+            runtime = value
+        } else if let value = try? container.decode(Double.self, forKey: .runtime) {
+            runtime = String(value)
+        } else {
+            runtime = nil
+        }
+    }
 }
 
 private struct ArchiveFile: Decodable {
     let name: String?
     let format: String?
+    let length: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case name
+        case format
+        case length
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        name = try container.decodeIfPresent(String.self, forKey: .name)
+        format = try container.decodeIfPresent(String.self, forKey: .format)
+        if let value = try? container.decode(String.self, forKey: .length) {
+            length = value
+        } else if let value = try? container.decode(Double.self, forKey: .length) {
+            length = String(value)
+        } else {
+            length = nil
+        }
+    }
 }
 
 private struct ITunesResponse: Decodable {

@@ -32,6 +32,24 @@ struct LibraryView: View {
                         }
                     }
 
+                    if !vm.currentlyListening.isEmpty {
+                        Section("Currently Listening") {
+                            ForEach(vm.currentlyListening) { card in
+                                NavigationLink(value: card.id) {
+                                    EntryCardView(state: card)
+                                }
+                                .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+                                .listRowSeparator(.hidden)
+                                .listRowBackground(Color.clear)
+                                .swipeActions(edge: .trailing) {
+                                    Button("Remove", systemImage: "tray.and.arrow.down", role: .destructive) {
+                                        vm.removeFromLibrary(card.id)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     if !vm.shelves.isEmpty {
                         Section("Shelves") {
                             ForEach(vm.shelves) { card in

@@ -19,6 +19,7 @@ struct SectionHeader: View {
 
 struct StatusBadge: View {
     let status: ProgressStatus
+    var format: Format = .print
 
     var body: some View {
         let (title, color) = statusPresentation
@@ -32,10 +33,28 @@ struct StatusBadge: View {
 
     private var statusPresentation: (String, Color) {
         switch status {
-        case .want: return ("Want to read", AppColors.secondary)
-        case .inProgress: return ("Reading", AppColors.primary)
+        case .want: return (format == .print ? "Want to read" : "Want to listen", AppColors.secondary)
+        case .inProgress: return (format == .print ? "Reading" : "Listening",
+                                  format == .print ? AppColors.primary : AppColors.secondary)
         case .finished: return ("Finished", AppColors.primary)
         }
+    }
+}
+
+struct FormatBadge: View {
+    let format: Format
+
+    var body: some View {
+        Text(format == .print ? "Book" : "Audiobook")
+            .font(.caption2.weight(.medium))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .foregroundStyle(color)
+            .background(color.opacity(0.12), in: Capsule())
+    }
+
+    private var color: Color {
+        format == .print ? AppColors.primary : AppColors.secondary
     }
 }
 

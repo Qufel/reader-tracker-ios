@@ -117,10 +117,7 @@ private struct SearchResultRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(title.name).font(.headline)
                 Text(title.author).font(.caption).foregroundStyle(.secondary)
-                Label(title.format == .print ? "Book" : "Audiobook",
-                      systemImage: title.format == .print ? "book" : "headphones")
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(title.format == .print ? AppColors.primary : AppColors.secondary)
+                FormatBadge(format: title.format)
             }
         }
         .padding(.vertical, 4)

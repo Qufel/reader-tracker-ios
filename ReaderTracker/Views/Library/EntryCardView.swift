@@ -13,13 +13,18 @@ struct EntryCardView: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(state.name).font(.headline).lineLimit(2)
                         Text(state.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        FormatBadge(format: state.format)
                     }
                     Spacer()
-                    StatusBadge(status: state.status ?? .want)
+                    StatusBadge(status: state.status ?? .want, format: state.format)
                 }
 
-                if let progress = state.progress, let text = state.progressText {
-                    ProgressView(value: progress)
+                if let text = state.progressText {
+                    if let progress = state.progress {
+                        ProgressView(value: progress)
+                    } else if state.format == .audio && state.status == .inProgress {
+                        ProgressView()
+                    }
                     Text(text).font(.caption).foregroundStyle(.secondary)
                 }
             }

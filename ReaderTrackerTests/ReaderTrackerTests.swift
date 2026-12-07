@@ -238,11 +238,11 @@ private final class MockArchiveMetadataURLProtocol: URLProtocol, @unchecked Send
     override func startLoading() {
         let body = Data(
             """
-            {"files":[
-              {"name":"chapter_02_64kb.mp3","format":"64Kbps MP3"},
-              {"name":"chapter_01_64kb.mp3","format":"64Kbps MP3"},
-              {"name":"sample.mp3","format":"MP3"},
-              {"name":"chapter_01_128kb.mp3","format":"128Kbps MP3"}
+            {"metadata":{"runtime":"01:30:00"},"files":[
+              {"name":"chapter_02_64kb.mp3","format":"64Kbps MP3","length":"2400"},
+              {"name":"chapter_01_64kb.mp3","format":"64Kbps MP3","length":"3000"},
+              {"name":"sample.mp3","format":"MP3","length":"30"},
+              {"name":"chapter_01_128kb.mp3","format":"128Kbps MP3","length":"3000"}
             ]}
             """.utf8
         )
@@ -365,7 +365,75 @@ struct ReaderTrackerTests {
 
         #expect(didLog)
         #expect(vm.library.done(for: title.id) == 1_000)
-        #expect(vm.library.sessions(for: title.id).contains { $0.amount == 400 })
+        #expect(vm.library.sessions(for: title.id).contains { $0.amount == 400         }
+
+        @Test func loggingAudiobookPositionInSecondsCapsAtDuration() {
+            let title = Title(
+                id: TitleID(source: .custom, value: "audio-seconds-position-test"),
+                name: "Audio Seconds Position Test", author: "Author", format: .audio,
+                total: 3_600, cover: .color(hex: "#000000"))
+            let store = InMemoryStore(library: Library(
+                titles: [title],
+                entries: [LibraryEntry(titleID: title.id, status: .inProgress)],
+                sessions: [Session(titleID: title.id, date: .now, amount: 1_200)]))
+            let vm = LibraryViewModel(store: store)
+
+            #expect(vm.logSession(atPositionSeconds: 1_801, for: title))
+            #expect(vm.library.done(for: title.id) == 1_801)
+            #expect(vm.library.sessions(for: title.id).last?.amount == 601)
+
+            #expect(vm.logSession(atPositionSeconds: 10_000, for: title))
+            #expect(vm.library.done(for: title.id) == 3_600)
+            #expect(vm.library.entries.first?.status == .finished)
+        }
+
+        @Test func librarySeparatesActiveBooksFromAudiobooksButKeepsShelvesTogether() {
+            let book = Title(
+                id: TitleID(source: .custom, value: "active-book"),
+                name: "Active Book", author: "Author", format: .print,
+                total: 100, cover: .color(hex: "#000000"))
+            let audiobook = Title(
+                id: TitleID(source: .custom, value: "active-audio"),
+                name: "Active Audio", author: "Author", format: .audio,
+                total: 0, cover: .color(hex: "#000000"))
+            let wantedAudiobook = Title(
+                id: TitleID(source: .custom, value: "wanted-audio"),
+                name: "Wanted Audio", author: "Author", format: .audio,
+                total: 7_200, cover: .color(hex: "#000000"))
+            let library = Library(
+                titles: [book, audiobook, wantedAudiobook],
+                entries: [
+                    LibraryEntry(titleID: book.id, status: .inProgress),
+                    LibraryEntry(titleID: audiobook.id, status: .inProgress),
+                    LibraryEntry(titleID: wantedAudiobook.id, status: .want)
+                ],
+                sessions: [Session(titleID: audiobook.id, date: .now, amount: 1_800)])
+            let vm = LibraryViewModel(store: InMemoryStore(library: library))
+
+            #expect(vm.currentlyReading.map(\.id) == [book.id])
+            #expect(vm.currentlyListening.map(\.id) == [audiobook.id])
+            #expect(vm.shelves.map(\.id) == [wantedAudiobook.id])
+            #expect(vm.currentlyListening.first?.progress == nil)
+            #expect(vm.currentlyListening.first?.progressText?.contains("duration unavailable") == true)
+        })
+
+        @Test func updatingAudiobookDurationPersistsItAndUpdatesRecentSnapshot() {
+            let title = Title(
+                id: TitleID(source: .libriVox, value: "duration-update"),
+                name: "Duration Update", author: "Author", format: .audio,
+                total: 0, cover: .color(hex: "#000000"))
+            let vm = LibraryViewModel(store: InMemoryStore(library: Library(
+                titles: [title],
+                entries: [LibraryEntry(titleID: title.id, status: .inProgress)],
+                recentTitles: [title]
+            )))
+
+            vm.updateTitleDuration(title.id, duration: 7_200)
+
+            #expect(vm.title(for: title.id)?.total == 7_200)
+            #expect(vm.library.recentTitles.first?.total == 7_200)
+            #expect(vm.currentlyListening.first?.progress == 0)
+        })
         #expect(vm.library.entry(for: title.id)?.status == .finished)
     }
 
@@ -550,6 +618,16 @@ struct ReaderTrackerTests {
         #expect(audiobook.audioPreviewURL == URL(string: "https://audio.example.com/preview.m4a"))
     }
 
+    @Test func itunesLookupProvidesAudiobookDuration() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [MockAudiobookSearchURLProtocol.self]
+        let provider = ITunesAudiobookSearchProvider(
+            session: URLSession(configuration: configuration)
+        )
+
+        #expect(try await provider.duration(for: "700001") == 180)
+    }
+
     @Test func audiobookSearchUsesTheOpenLibraryLibriVoxShortcut() async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [MockAudiobookShortcutURLProtocol.self]
@@ -598,6 +676,16 @@ struct ReaderTrackerTests {
             URL(string: "https://archive.org/download/librivox-test/chapter_01_64kb.mp3")!,
             URL(string: "https://archive.org/download/librivox-test/chapter_02_64kb.mp3")!
         ])
+    }
+
+    @Test func internetArchiveMetadataProvidesFullAudiobookDuration() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [MockArchiveMetadataURLProtocol.self]
+        let provider = InternetArchiveAudiobookSearchProvider(
+            session: URLSession(configuration: configuration)
+        )
+
+        #expect(try await provider.duration(for: "librivox-test") == 5_400)
     }
 
     @Test func titleDecodingSupportsAudioMetadataAndOlderSavedTitles() throws {

@@ -71,6 +71,15 @@ struct TitleDetailView: View {
     @State private var showingTrailer = false
     @State private var showingLogSession = false
     @State private var showingDeleteConfirmation = false
+    @State private var resolvedDuration: Int?
+    @State private var durationLookupError: String?
+
+    private var displayTitle: Title {
+        guard let resolvedDuration else { return title }
+        var updated = title
+        updated.total = resolvedDuration
+        return updated
+    }
 
     private var themeColor: Color {
         title.format == .print ? AppColors.primary : AppColors.secondary
@@ -106,22 +115,17 @@ struct TitleDetailView: View {
                             }
                         }
                         HStack(spacing: 6) {
-                            Text(title.format == .print ? "Book" : "Audiobook")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(themeColor)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(themeColor.opacity(0.12), in: Capsule())
+                            FormatBadge(format: title.format)
                             if let status = vm.library.entry(for: title.id)?.status {
-                                StatusBadge(status: status)
+                                StatusBadge(status: status, format: title.format)
                             }
                         }
-                        if title.total > 0 {
-                            Text(title.format == .print ? "\(title.total) Pages" : "\(title.total / 60) Minutes")
+                        if displayTitle.total > 0 {
+                            Text(title.format == .print ? "\(displayTitle.total) Pages" : Self.durationText(displayTitle.total))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         } else if title.format == .audio {
-                            Text("Duration unavailable")
+                            Text(durationLookupError.map { "Duration unavailable: \($0)" } ?? "Duration unavailable")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -135,7 +139,7 @@ struct TitleDetailView: View {
 
                 if let entry = vm.library.entry(for: title.id) {
                     if entry.status == .inProgress || entry.status == .finished {
-                        ProgressCard(title: title, vm: vm)
+                        ProgressCard(title: displayTitle, vm: vm)
                     }
 
                     if vm.library.isRemovedFromLibrary(title.id) {
@@ -168,10 +172,10 @@ struct TitleDetailView: View {
                 } else {
                     primaryAction(title.format == .print ? "Start Reading" : "Start Listening",
                                   icon: title.format == .print ? "book" : "headphones") {
-                        vm.addTitle(title, status: .inProgress)
+                        vm.addTitle(displayTitle, status: .inProgress)
                     }
                     Button("Add to Want", systemImage: "bookmark") {
-                        detailVM.addToLibrary()
+                        vm.addTitle(displayTitle, status: .want)
                     }
                     .frame(maxWidth: .infinity)
                     .buttonStyle(.bordered)
@@ -199,6 +203,7 @@ struct TitleDetailView: View {
         .background(Color(.systemGroupedBackground))
         .navigationTitle(title.format == .print ? "Book Details" : "Audiobook Details")
         .navigationBarTitleDisplayMode(.inline)
+        .task(id: title.id) { await resolveAudiobookDuration() }
         .sheet(isPresented: $showingReadingSample) {
             ReadingSampleView(title: title)
         }
@@ -209,8 +214,40 @@ struct TitleDetailView: View {
             TrailerView(title: title)
         }
         .sheet(isPresented: $showingLogSession) {
-            LogSessionView(title: title, vm: vm)
+            LogSessionView(title: displayTitle, vm: vm)
         }
+    }
+
+    @MainActor
+    private func resolveAudiobookDuration() async {
+        guard title.format == .audio, title.total <= 0 else { return }
+        do {
+            let duration: Int?
+            switch title.id.source {
+            case .libriVox:
+                duration = try await InternetArchiveAudiobookSearchProvider().duration(for: title.id.value)
+            case .iTunes:
+                duration = try await ITunesAudiobookSearchProvider().duration(for: title.id.value)
+            case .openLibrary, .custom:
+                return
+            }
+            guard let duration, !Task.isCancelled else { return }
+            resolvedDuration = duration
+            vm.updateTitleDuration(title.id, duration: duration)
+            durationLookupError = nil
+        } catch is CancellationError {
+            return
+        } catch {
+            guard !Task.isCancelled else { return }
+            durationLookupError = error.localizedDescription
+        }
+    }
+
+    private static func durationText(_ seconds: Int) -> String {
+        let hours = seconds / 3600
+        let minutes = seconds % 3600 / 60
+        if hours == 0 { return "\(minutes)m" }
+        return minutes == 0 ? "\(hours)h" : "\(hours)h \(minutes)m"
     }
 
     private func primaryAction(
@@ -275,16 +312,20 @@ struct ProgressCard: View {
         let progress = title.total > 0 ? min(Double(done) / Double(title.total), 1) : 0
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("\(Int(progress * 100))%").font(.title3.bold())
+                Text(title.total > 0 ? "\(Int(progress * 100))%" : "Listening")
+                    .font(.title3.bold())
                 Spacer()
-                Text(title.format == .print
-                     ? "\(done) of \(title.total) pages"
-                     : "\(done / 3600)h \(done % 3600 / 60)m listened")
+                Text(progressText(done: done))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            ProgressView(value: progress)
-                .tint(title.format == .print ? AppColors.primary : AppColors.secondary)
+            if title.total > 0 {
+                ProgressView(value: progress)
+                    .tint(title.format == .print ? AppColors.primary : AppColors.secondary)
+            } else if title.format == .audio {
+                ProgressView()
+                    .tint(AppColors.secondary)
+            }
             let entry = vm.library.entry(for: title.id)
             if let started = entry?.startedAt {
                 let startedText = "Started \(started.formatted(.dateTime.day().month(.abbreviated).year()))"
@@ -303,6 +344,20 @@ struct ProgressCard: View {
         .background(.white, in: RoundedRectangle(cornerRadius: 16))
         .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color(.systemGray4), lineWidth: 0.5))
     }
+
+    private func progressText(done: Int) -> String {
+        guard title.format == .audio else { return "\(done) of \(title.total) pages" }
+        guard title.total > 0 else { return "\(Self.durationText(done)) listened · total duration unavailable" }
+        let left = max(title.total - done, 0)
+        return "\(Self.durationText(done)) of \(Self.durationText(title.total)) listened · \(Self.durationText(left)) left"
+    }
+
+    private static func durationText(_ seconds: Int) -> String {
+        let hours = seconds / 3600
+        let minutes = seconds % 3600 / 60
+        if hours == 0 { return "\(minutes)m" }
+        return minutes == 0 ? "\(hours)h" : "\(hours)h \(minutes)m"
+    }
 }
 
 struct SessionList: View {
@@ -319,7 +374,9 @@ struct SessionList: View {
                         Text(session.date.formatted(.dateTime.day().month(.abbreviated).weekday(.wide).year()))
                             .font(.subheadline.weight(.medium))
                         Spacer()
-                        Text("+\(title.format == .print ? "\(session.amount) Pages" : "\(session.amount / 60) Minutes")")
+                        Text(title.format == .print
+                             ? "+\(session.amount) Pages"
+                             : "+\(Self.durationText(session.amount)) listened")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
@@ -332,9 +389,20 @@ struct SessionList: View {
                             vm.removeSession(session.id, title: title)
                         }
                     }
+
                 }
             }
         }
+    }
+
+    private static func durationText(_ seconds: Int) -> String {
+        let hours = seconds / 3600
+        let minutes = seconds % 3600 / 60
+        let remainder = seconds % 60
+        if hours > 0 {
+            return remainder > 0 ? "\(hours)h \(minutes)m" : (minutes > 0 ? "\(hours)h \(minutes)m" : "\(hours)h")
+        }
+        return remainder > 0 ? "\(minutes)m \(remainder)s" : "\(minutes)m"
     }
 }
 
@@ -367,12 +435,45 @@ struct LogSessionView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var date = Date()
     @State private var positionText = ""
+    @State private var selectedHour: Int
+    @State private var selectedMinute: Int
     @State private var isDismissing = false
     @FocusState private var isPositionFocused: Bool
+
+    init(title: Title, vm: LibraryViewModel) {
+        self.title = title
+        self.vm = vm
+        let currentSeconds = vm.library.done(for: title.id)
+        let currentMinutes = currentSeconds / 60 + (currentSeconds % 60 == 0 ? 0 : 1)
+        let maximumMinutes = title.total > 0
+            ? min(title.total / 60 + (title.total % 60 == 0 ? 0 : 1), 999 * 60 + 59)
+            : 999 * 60 + 59
+        let initialPosition = min(currentMinutes, maximumMinutes)
+        _selectedHour = State(initialValue: initialPosition / 60)
+        _selectedMinute = State(initialValue: initialPosition % 60)
+    }
 
     private var position: Int? {
         guard let position = Int(positionText), position > 0 else { return nil }
         return position
+    }
+
+    private var maximumAudioPositionMinutes: Int {
+        guard title.total > 0 else { return 999 * 60 + 59 }
+        return min(title.total / 60 + (title.total % 60 == 0 ? 0 : 1), 999 * 60 + 59)
+    }
+
+    private var maximumAudioHour: Int {
+        maximumAudioPositionMinutes / 60
+    }
+
+    private var maximumAudioMinute: Int {
+        selectedHour == maximumAudioHour ? maximumAudioPositionMinutes % 60 : 59
+    }
+
+    private var audioPositionSeconds: Int {
+        let selectedSeconds = selectedHour * 3600 + selectedMinute * 60
+        return title.total > 0 ? min(selectedSeconds, title.total) : selectedSeconds
     }
 
     private var maximumPosition: Int? {
@@ -389,6 +490,10 @@ struct LogSessionView: View {
     }
 
     private var canSave: Bool {
+        if title.format == .audio {
+            return audioPositionSeconds > vm.library.done(for: title.id)
+                && (title.total <= 0 || audioPositionSeconds <= title.total)
+        }
         guard let position else { return false }
         if let maximumPosition, position > maximumPosition { return false }
         let currentAmount = vm.library.done(for: title.id)
@@ -406,6 +511,9 @@ struct LogSessionView: View {
 
     private var validationMessage: String? {
         guard !isDismissing else { return nil }
+        if title.format == .audio {
+            return canSave ? nil : "Choose a position after your current listening progress."
+        }
         guard let position else { return nil }
         if !canSave {
             if let maximumPosition, position > maximumPosition {
@@ -420,9 +528,33 @@ struct LogSessionView: View {
         NavigationStack {
             Form {
                 Section("Session") {
-                    TextField(positionPrompt, text: $positionText, prompt: Text(positionPlaceholder))
-                        .keyboardType(.numberPad)
-                        .focused($isPositionFocused)
+                    if title.format == .audio {
+                        HStack(spacing: 0) {
+                            Picker("Hours", selection: $selectedHour) {
+                                ForEach(0...maximumAudioHour, id: \.self) { hour in
+                                    Text("\(hour) hr").tag(hour)
+                                }
+                            }
+                            .pickerStyle(.wheel)
+
+                            Picker("Minutes", selection: $selectedMinute) {
+                                ForEach(0...maximumAudioMinute, id: \.self) { minute in
+                                    Text("\(minute) min").tag(minute)
+                                }
+                            }
+                            .pickerStyle(.wheel)
+                        }
+                        .frame(height: 130)
+                        Text(title.total > 0
+                             ? "Maximum position: \(Self.durationText(title.total))"
+                             : "Duration unavailable · maximum position 999h 59m")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        TextField(positionPrompt, text: $positionText, prompt: Text(positionPlaceholder))
+                            .keyboardType(.numberPad)
+                            .focused($isPositionFocused)
+                    }
                     if let validationMessage {
                         Text(validationMessage)
                             .font(.footnote)
@@ -433,15 +565,33 @@ struct LogSessionView: View {
             }
             .navigationTitle(title.format == .print ? "Log Reading Session" : "Log Listening Session")
             .navigationBarTitleDisplayMode(.inline)
+            .onChange(of: selectedHour) { _, _ in
+                selectedMinute = min(selectedMinute, maximumAudioMinute)
+            }
+            .onChange(of: title.total) { _, _ in
+                selectedHour = min(selectedHour, maximumAudioHour)
+                selectedMinute = min(selectedMinute, maximumAudioMinute)
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
-                        guard let position else { return }
                         isDismissing = true
-                        guard vm.logSession(atPosition: position, for: title, date: date) else {
+                        let didSave: Bool
+                        if title.format == .audio {
+                            didSave = vm.logSession(
+                                atPositionSeconds: audioPositionSeconds,
+                                for: title,
+                                date: date
+                            )
+                        } else if let position {
+                            didSave = vm.logSession(atPosition: position, for: title, date: date)
+                        } else {
+                            didSave = false
+                        }
+                        guard didSave else {
                             isDismissing = false
                             return
                         }
@@ -450,13 +600,22 @@ struct LogSessionView: View {
                     .disabled(!canSave)
                 }
                 ToolbarItemGroup(placement: .keyboard) {
-                    Spacer()
-                    Button("Done") { isPositionFocused = false }
+                    if title.format == .print {
+                        Spacer()
+                        Button("Done") { isPositionFocused = false }
+                    }
                 }
             }
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
         }
+    }
+
+    private static func durationText(_ seconds: Int) -> String {
+        let hours = seconds / 3600
+        let minutes = seconds % 3600 / 60
+        if hours == 0 { return "\(minutes)m" }
+        return minutes == 0 ? "\(hours)h" : "\(hours)h \(minutes)m"
     }
 }
 

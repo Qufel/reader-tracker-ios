@@ -35,11 +35,21 @@ extension EntryCardState {
                 progressText = "Page \(done) of \(title.total)"
             case .audio:
                 let left = max(title.total - done, 0)
-                progressText = "\(left / 3600)h \(left % 3600 / 60)m left"
+                progressText = "\(Self.durationText(done)) listened of \(Self.durationText(title.total)) · \(Self.durationText(left)) left"
             }
+        } else if entry?.status == .inProgress, title.format == .audio {
+            progress = nil
+            progressText = "\(Self.durationText(done)) listened · duration unavailable"
         } else {
             progress = nil
             progressText = nil
         }
+    }
+
+    private static func durationText(_ seconds: Int) -> String {
+        let hours = seconds / 3600
+        let minutes = seconds % 3600 / 60
+        if hours == 0 { return "\(minutes)m" }
+        return minutes == 0 ? "\(hours)h" : "\(hours)h \(minutes)m"
     }
 }

@@ -23,23 +23,31 @@ public final class LibraryViewModel {
         errorMessage = nil
     }
 
-    // Section 1. Both formats mixed.
     public var currentlyReading: [EntryCardState] {
-        cards(where: { $0 == .inProgress })
+        cards(where: { $0 == .inProgress && $1.format == .print })
     }
 
-    // Section 2. Finished and Want.
+    public var currentlyListening: [EntryCardState] {
+        cards(where: { $0 == .inProgress && $1.format == .audio })
+    }
+
+    // Finished and Want shelves stay grouped together across both formats.
     public var shelves: [EntryCardState] {
-        cards(where: { $0 != .inProgress })
+        cards(where: { status, _ in status != .inProgress })
     }
 
     public var isEmpty: Bool {
-        currentlyReading.isEmpty && shelves.isEmpty
+        currentlyReading.isEmpty && currentlyListening.isEmpty && shelves.isEmpty
     }
 
-    private func cards(where match: (ProgressStatus) -> Bool) -> [EntryCardState] {
+    private func cards(where match: (ProgressStatus, Title) -> Bool) -> [EntryCardState] {
         library.entries
-            .filter { match($0.status) && !library.isRemovedFromLibrary($0.titleID) }
+            .filter { entry in
+                guard !library.isRemovedFromLibrary(entry.titleID),
+                      let title = library.titles.first(where: { $0.id == entry.titleID })
+                else { return false }
+                return match(entry.status, title)
+            }
             .compactMap { entry in
                 guard let title = library.titles.first(where: { $0.id == entry.titleID })
                 else { return nil }
@@ -111,24 +119,51 @@ public final class LibraryViewModel {
         save()
     }
 
+    public func updateTitleDuration(_ id: TitleID, duration: Int) {
+        guard duration > 0 else { return }
+        var didUpdate = false
+        if let index = library.titles.firstIndex(where: { $0.id == id }),
+           library.titles[index].format == .audio,
+           library.titles[index].total != duration {
+            library.titles[index].total = duration
+            didUpdate = true
+        }
+        if let recentIndex = library.recentTitles.firstIndex(where: { $0.id == id }) {
+            if library.recentTitles[recentIndex].format == .audio,
+               library.recentTitles[recentIndex].total != duration {
+                library.recentTitles[recentIndex].total = duration
+                didUpdate = true
+            }
+        }
+        if didUpdate { save() }
+    }
+
     @discardableResult
     public func logSession(atPosition position: Int, for title: Title, date: Date = .now) -> Bool {
         guard position > 0 else { return false }
 
-        let currentAmount = library.done(for: title.id)
-        let requestedAmount: Int
         if title.format == .audio {
             let (minutesInSeconds, overflow) = position.multipliedReportingOverflow(by: 60)
             guard !overflow else { return false }
-            requestedAmount = title.total > 0 ? min(minutesInSeconds, title.total) : minutesInSeconds
-        } else {
-            requestedAmount = position
+            return logSession(atPositionSeconds: minutesInSeconds, for: title, date: date)
         }
 
+        let currentAmount = library.done(for: title.id)
+        let requestedAmount = position
         guard requestedAmount > currentAmount,
               title.total <= 0 || requestedAmount <= title.total
         else { return false }
 
+        logSession(title, amount: requestedAmount - currentAmount, date: date)
+        return true
+    }
+
+    @discardableResult
+    public func logSession(atPositionSeconds position: Int, for title: Title, date: Date = .now) -> Bool {
+        guard title.format == .audio, position > 0 else { return false }
+        let currentAmount = library.done(for: title.id)
+        let requestedAmount = title.total > 0 ? min(position, title.total) : position
+        guard requestedAmount > currentAmount else { return false }
         logSession(title, amount: requestedAmount - currentAmount, date: date)
         return true
     }
