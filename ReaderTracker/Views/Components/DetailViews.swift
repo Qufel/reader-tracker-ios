@@ -221,6 +221,7 @@ struct TitleDetailView: View {
     @MainActor
     private func resolveAudiobookDuration() async {
         guard title.format == .audio, title.total <= 0 else { return }
+        var archiveError: Error?
         do {
             let duration: Int?
             switch title.id.source {
@@ -231,7 +232,26 @@ struct TitleDetailView: View {
             case .openLibrary, .custom:
                 return
             }
-            guard let duration, !Task.isCancelled else { return }
+            if let duration {
+                guard !Task.isCancelled else { return }
+                resolvedDuration = duration
+                vm.updateTitleDuration(title.id, duration: duration)
+                durationLookupError = nil
+                return
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            archiveError = error
+        }
+
+        guard title.id.source == .libriVox else {
+            durationLookupError = archiveError?.localizedDescription
+            return
+        }
+        do {
+            let duration = try await LibriVoxDurationProvider().duration(for: title)
+            guard !Task.isCancelled else { return }
             resolvedDuration = duration
             vm.updateTitleDuration(title.id, duration: duration)
             durationLookupError = nil
@@ -239,7 +259,11 @@ struct TitleDetailView: View {
             return
         } catch {
             guard !Task.isCancelled else { return }
-            durationLookupError = error.localizedDescription
+            if let archiveError {
+                durationLookupError = "\(archiveError.localizedDescription) LibriVox fallback: \(error.localizedDescription)"
+            } else {
+                durationLookupError = error.localizedDescription
+            }
         }
     }
 
@@ -312,19 +336,21 @@ struct ProgressCard: View {
         let progress = title.total > 0 ? min(Double(done) / Double(title.total), 1) : 0
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(title.total > 0 ? "\(Int(progress * 100))%" : "Listening")
+                Text(progressHeading(done: done, progress: progress))
                     .font(.title3.bold())
                 Spacer()
-                Text(progressText(done: done))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                if title.total > 0 {
+                    Text(progressDetail(done: done))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
             if title.total > 0 {
                 ProgressView(value: progress)
-                    .tint(title.format == .print ? AppColors.primary : AppColors.secondary)
+                    .tint(AppColors.primary)
             } else if title.format == .audio {
                 ProgressView()
-                    .tint(AppColors.secondary)
+                    .tint(AppColors.primary)
             }
             let entry = vm.library.entry(for: title.id)
             if let started = entry?.startedAt {
@@ -345,11 +371,17 @@ struct ProgressCard: View {
         .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color(.systemGray4), lineWidth: 0.5))
     }
 
-    private func progressText(done: Int) -> String {
+    private func progressHeading(done: Int, progress: Double) -> String {
+        if title.format == .audio, title.total <= 0 {
+            return "\(Self.durationText(done)) listened"
+        }
+        return "\(Int(progress * 100))%"
+    }
+
+    private func progressDetail(done: Int) -> String {
         guard title.format == .audio else { return "\(done) of \(title.total) pages" }
-        guard title.total > 0 else { return "\(Self.durationText(done)) listened · total duration unavailable" }
         let left = max(title.total - done, 0)
-        return "\(Self.durationText(done)) of \(Self.durationText(title.total)) listened · \(Self.durationText(left)) left"
+        return "\(Self.durationText(done)) of \(Self.durationText(title.total)) · \(Self.durationText(left)) left"
     }
 
     private static func durationText(_ seconds: Int) -> String {

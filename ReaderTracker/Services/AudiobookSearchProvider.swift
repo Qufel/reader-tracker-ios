@@ -295,6 +295,102 @@ public struct ITunesAudiobookSearchProvider {
     }
 }
 
+public struct LibriVoxDurationProvider {
+    public enum ProviderError: LocalizedError {
+        case requestFailed
+        case invalidResponse
+        case noMatchingAudiobook
+
+        public var errorDescription: String? {
+            switch self {
+            case .requestFailed: "Could not reach the LibriVox catalog."
+            case .invalidResponse: "LibriVox returned an unexpected response."
+            case .noMatchingAudiobook: "LibriVox did not return a matching audiobook duration."
+            }
+        }
+    }
+
+    private let session: URLSession
+
+    public init(session: URLSession = .shared) {
+        self.session = session
+    }
+
+    public func duration(for title: Title) async throws -> Int {
+        guard var components = URLComponents(string: "https://librivox.org/api/feed/audiobooks/") else {
+            throw ProviderError.requestFailed
+        }
+        components.queryItems = [
+            URLQueryItem(name: "title", value: "^\(title.name)"),
+            URLQueryItem(name: "format", value: "json"),
+            URLQueryItem(name: "extended", value: "1"),
+            URLQueryItem(name: "fields", value: "id,title,totaltimesecs,authors,url_iarchive"),
+            URLQueryItem(name: "limit", value: "50")
+        ]
+        guard let url = components.url else { throw ProviderError.requestFailed }
+
+        var request = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 20)
+        request.setValue("ReaderTracker/1.0", forHTTPHeaderField: "User-Agent")
+
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch {
+            if error is CancellationError { throw error }
+            throw ProviderError.requestFailed
+        }
+        guard let http = response as? HTTPURLResponse else {
+            throw ProviderError.invalidResponse
+        }
+        guard (200...299).contains(http.statusCode) else {
+            throw ProviderError.requestFailed
+        }
+
+        let decoded: LibriVoxResponse
+        do {
+            decoded = try JSONDecoder().decode(LibriVoxResponse.self, from: data)
+        } catch is DecodingError {
+            throw ProviderError.invalidResponse
+        }
+        guard let match = decoded.books.first(where: { Self.matches($0, title: title) }),
+              let duration = match.totalTimeSeconds,
+              duration > 0
+        else {
+            throw ProviderError.noMatchingAudiobook
+        }
+        return duration
+    }
+
+    private static func matches(_ candidate: LibriVoxRecord, title: Title) -> Bool {
+        guard normalized(candidate.title) == normalized(title.name) else { return false }
+        if let archiveIdentifier = candidate.archiveIdentifier,
+           archiveIdentifier.localizedCaseInsensitiveCompare(title.id.value) == .orderedSame {
+            return true
+        }
+        guard title.author != "Unknown author",
+              let candidateAuthors = candidate.authors,
+              !candidateAuthors.isEmpty
+        else { return true }
+
+        let expected = Set(normalized(title.author).split(separator: " "))
+        return candidateAuthors.contains { author in
+            let actual = Set(normalized([author.firstName, author.lastName].compactMap { $0 }.joined(separator: " "))
+                .split(separator: " "))
+            return !expected.isDisjoint(with: actual)
+                && (expected.isSubset(of: actual) || actual.isSubset(of: expected))
+        }
+    }
+
+    private static func normalized(_ value: String) -> String {
+        value
+            .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
+            .lowercased()
+            .split { !$0.isLetter && !$0.isNumber }
+            .joined(separator: " ")
+    }
+}
+
 public struct AudiobookSearchProvider: TitleSearchProvider {
     public enum ProviderError: LocalizedError {
         case catalogsUnavailable(archive: String, store: String)
@@ -587,6 +683,55 @@ private struct ArchiveFile: Decodable {
 
 private struct ITunesResponse: Decodable {
     let results: [ITunesResult]
+}
+
+private struct LibriVoxResponse: Decodable {
+    let books: [LibriVoxRecord]
+}
+
+private struct LibriVoxRecord: Decodable {
+    let title: String
+    let totalTimeSeconds: Int?
+    let authors: [LibriVoxAuthor]?
+    let archiveURL: String?
+
+    var archiveIdentifier: String? {
+        guard let archiveURL,
+              let url = URL(string: archiveURL)
+        else { return nil }
+        return url.pathComponents.last(where: { $0 != "details" })
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case title
+        case totalTimeSeconds = "totaltimesecs"
+        case authors
+        case archiveURL = "url_iarchive"
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        title = try container.decode(String.self, forKey: .title)
+        if let seconds = try? container.decode(Int.self, forKey: .totalTimeSeconds) {
+            totalTimeSeconds = seconds
+        } else if let seconds = try? container.decode(String.self, forKey: .totalTimeSeconds) {
+            totalTimeSeconds = Int(seconds)
+        } else {
+            totalTimeSeconds = nil
+        }
+        authors = try container.decodeIfPresent([LibriVoxAuthor].self, forKey: .authors)
+        archiveURL = try container.decodeIfPresent(String.self, forKey: .archiveURL)
+    }
+}
+
+private struct LibriVoxAuthor: Decodable {
+    let firstName: String?
+    let lastName: String?
+
+    enum CodingKeys: String, CodingKey {
+        case firstName = "first_name"
+        case lastName = "last_name"
+    }
 }
 
 private struct ITunesResult: Decodable {

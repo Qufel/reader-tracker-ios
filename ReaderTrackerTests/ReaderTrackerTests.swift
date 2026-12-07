@@ -260,6 +260,43 @@ private final class MockArchiveMetadataURLProtocol: URLProtocol, @unchecked Send
     override func stopLoading() {}
 }
 
+private final class MockLibriVoxDurationURLProtocol: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let body = Data(
+            """
+            {"books":[
+              {
+                "title":"The Sample Book",
+                "totaltimesecs":"47204",
+                "url_iarchive":"https://archive.org/details/the_sample_book_librivox",
+                "authors":[{"first_name":"Jane","last_name":"Example"}]
+              },
+              {
+                "title":"The Sample Book",
+                "totaltimesecs":"600",
+                "url_iarchive":"https://archive.org/details/the_sample_book_other",
+                "authors":[{"first_name":"Other","last_name":"Author"}]
+              }
+            ]}
+            """.utf8
+        )
+        guard let url = request.url,
+              let response = HTTPURLResponse(url: url, statusCode: 200,
+                                             httpVersion: nil, headerFields: nil) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            return
+        }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: body)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+}
+
 struct ReaderTrackerTests {
 
     @Test func finishingEntryAddsOnlyTheMissingAmount() {
@@ -686,6 +723,20 @@ struct ReaderTrackerTests {
         )
 
         #expect(try await provider.duration(for: "librivox-test") == 5_400)
+    }
+
+    @Test func libriVoxAPIProvidesDurationByMatchingArchiveIdentifier() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [MockLibriVoxDurationURLProtocol.self]
+        let provider = LibriVoxDurationProvider(
+            session: URLSession(configuration: configuration)
+        )
+        let title = Title(
+            id: TitleID(source: .libriVox, value: "the_sample_book_librivox"),
+            name: "The Sample Book", author: "Jane Example", format: .audio,
+            total: 0, cover: .color(hex: "#000000"))
+
+        #expect(try await provider.duration(for: title) == 47_204)
     }
 
     @Test func titleDecodingSupportsAudioMetadataAndOlderSavedTitles() throws {
