@@ -23,6 +23,12 @@ struct YouTubeTrailerPlayer: UIViewRepresentable {
         load(video, in: webView)
     }
 
+    static func dismantleUIView(_ webView: WKWebView, coordinator: Coordinator) {
+        webView.stopLoading()
+        webView.navigationDelegate = nil
+        webView.uiDelegate = nil
+    }
+
     func makeCoordinator() -> Coordinator {
         Coordinator()
     }

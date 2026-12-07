@@ -958,6 +958,7 @@ struct TrailerView: View {
     @State private var selectedMovieID: Int?
     @State private var selectedMovie: TMDBMovie?
     @State private var selectedTrailerKey: String?
+    @State private var playerInstanceID = UUID()
     @State private var isLoading = false
     @State private var errorMessage: String?
 
@@ -996,6 +997,9 @@ struct TrailerView: View {
                 } else {
                     await searchMovies()
                 }
+            }
+            .onAppear {
+                playerInstanceID = UUID()
             }
         }
     }
@@ -1062,6 +1066,7 @@ struct TrailerView: View {
                                 .aspectRatio(16 / 9, contentMode: .fit)
                                 .clipShape(RoundedRectangle(cornerRadius: 14))
                                 .accessibilityLabel("Trailer player")
+                                .id(playerInstanceID)
                         } else {
                             ContentUnavailableView(
                                 "No Trailer Available",
@@ -1153,6 +1158,17 @@ struct TrailerView: View {
                     Text(errorMessage)
                 } actions: {
                     Button("Try Again") {
+                        guard let selectedMovieID else { return }
+                        Task { await loadMovie(id: selectedMovieID) }
+                    }
+                }
+            } else {
+                ContentUnavailableView {
+                    Label("Adaptation Not Loaded", systemImage: "film")
+                } description: {
+                    Text("Load the selected adaptation to play its trailer.")
+                } actions: {
+                    Button("Load Adaptation") {
                         guard let selectedMovieID else { return }
                         Task { await loadMovie(id: selectedMovieID) }
                     }
