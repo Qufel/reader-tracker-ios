@@ -1,4 +1,5 @@
 import Foundation
+import FoundationXML
 
 public struct InternetArchiveAudiobook: Equatable, Sendable {
     public let identifier: String
@@ -365,10 +366,10 @@ public struct LibriVoxDurationProvider {
             throw ProviderError.requestFailed
         }
         components.queryItems = [
-            URLQueryItem(name: "title", value: "^\(title.name)"),
-            URLQueryItem(name: "format", value: "json"),
+            URLQueryItem(name: "title", value: title.name),
+            URLQueryItem(name: "format", value: "xml"),
             URLQueryItem(name: "extended", value: "1"),
-            URLQueryItem(name: "fields", value: "id,title,totaltimesecs,authors,url_iarchive"),
+            URLQueryItem(name: "fields", value: "id,title,totaltime,totaltimesecs,authors,url_iarchive"),
             URLQueryItem(name: "limit", value: "50")
         ]
         guard let url = components.url else { throw ProviderError.requestFailed }
@@ -391,38 +392,70 @@ public struct LibriVoxDurationProvider {
             throw ProviderError.requestFailed
         }
 
-        let decoded: LibriVoxResponse
-        do {
-            decoded = try JSONDecoder().decode(LibriVoxResponse.self, from: data)
-        } catch is DecodingError {
-            throw ProviderError.invalidResponse
-        }
-        guard let match = decoded.books.first(where: { Self.matches($0, title: title) }),
-              let duration = match.totalTimeSeconds,
-              duration > 0
-        else {
+        let records = try Self.decodeRecords(from: data)
+        let matchingRecords = records
+            .filter { Self.matches($0, title: title) }
+            .sorted { lhs, rhs in
+                Self.matchScore(lhs, title: title) > Self.matchScore(rhs, title: title)
+            }
+        guard let duration = matchingRecords.compactMap(\.durationSeconds).first(where: { $0 > 0 }) else {
             throw ProviderError.noMatchingAudiobook
         }
         return duration
     }
 
-    private static func matches(_ candidate: LibriVoxRecord, title: Title) -> Bool {
-        guard normalized(candidate.title) == normalized(title.name) else { return false }
-        if let archiveIdentifier = candidate.archiveIdentifier {
-            return archiveIdentifier.localizedCaseInsensitiveCompare(title.id.value) == .orderedSame
+    private static func decodeRecords(from data: Data) throws -> [LibriVoxRecord] {
+        let firstContentByte = data.drop { byte in
+            byte == 0xEF || byte == 0xBB || byte == 0xBF || byte == 0x20
+                || byte == 0x09 || byte == 0x0A || byte == 0x0D
+        }.first
+        if firstContentByte == UInt8(ascii: "<") {
+            let parser = XMLParser(data: data)
+            let delegate = LibriVoxXMLParserDelegate()
+            parser.delegate = delegate
+            guard parser.parse() else { throw ProviderError.invalidResponse }
+            return delegate.books
         }
-        guard title.author != "Unknown author",
-              let candidateAuthors = candidate.authors,
-              !candidateAuthors.isEmpty
-        else { return true }
+
+        do {
+            return try JSONDecoder().decode(LibriVoxResponse.self, from: data).books
+        } catch is DecodingError {
+            throw ProviderError.invalidResponse
+        }
+    }
+
+    private static func matches(_ candidate: LibriVoxRecord, title: Title) -> Bool {
+        let expectedTitle = normalized(title.name)
+        let candidateTitle = normalized(candidate.title)
+        guard !expectedTitle.isEmpty,
+              candidateTitle == expectedTitle
+                || candidateTitle.hasPrefix(expectedTitle + " ")
+                || expectedTitle.hasPrefix(candidateTitle + " ")
+        else { return false }
+
+        if let archiveIdentifier = candidate.archiveIdentifier,
+           archiveIdentifier.localizedCaseInsensitiveCompare(title.id.value) == .orderedSame {
+            return true
+        }
+        guard title.author != "Unknown author" else { return true }
+        guard let candidateAuthors = candidate.authors, !candidateAuthors.isEmpty else { return true }
 
         let expected = Set(normalized(title.author).split(separator: " "))
         return candidateAuthors.contains { author in
             let actual = Set(normalized([author.firstName, author.lastName].compactMap { $0 }.joined(separator: " "))
                 .split(separator: " "))
-            return !expected.isDisjoint(with: actual)
+            return expected.isEmpty
+                || !expected.isDisjoint(with: actual)
                 && (expected.isSubset(of: actual) || actual.isSubset(of: expected))
         }
+    }
+
+    private static func matchScore(_ candidate: LibriVoxRecord, title: Title) -> Int {
+        var score = normalized(candidate.title) == normalized(title.name) ? 2 : 1
+        if candidate.archiveIdentifier?.localizedCaseInsensitiveCompare(title.id.value) == .orderedSame {
+            score += 4
+        }
+        return score
     }
 
     private static func normalized(_ value: String) -> String {
@@ -735,8 +768,26 @@ private struct LibriVoxResponse: Decodable {
 private struct LibriVoxRecord: Decodable {
     let title: String
     let totalTimeSeconds: Int?
+    let totalTime: String?
     let authors: [LibriVoxAuthor]?
     let archiveURL: String?
+
+    var durationSeconds: Int? {
+        if let totalTimeSeconds, totalTimeSeconds > 0 {
+            return totalTimeSeconds
+        }
+        guard let totalTime else { return nil }
+        let components = totalTime.split(separator: ":")
+        guard !components.isEmpty,
+              components.count <= 3
+        else { return nil }
+        let values = components.compactMap(Int.init)
+        guard values.count == components.count,
+              values.allSatisfy({ $0 >= 0 }),
+              values.dropFirst().allSatisfy({ $0 < 60 })
+        else { return nil }
+        return values.reduce(0) { $0 * 60 + $1 }
+    }
 
     var archiveIdentifier: String? {
         guard let archiveURL,
@@ -748,8 +799,23 @@ private struct LibriVoxRecord: Decodable {
     enum CodingKeys: String, CodingKey {
         case title
         case totalTimeSeconds = "totaltimesecs"
+        case totalTime = "totaltime"
         case authors
         case archiveURL = "url_iarchive"
+    }
+
+    init(
+        title: String,
+        totalTimeSeconds: Int?,
+        totalTime: String?,
+        authors: [LibriVoxAuthor]?,
+        archiveURL: String?
+    ) {
+        self.title = title
+        self.totalTimeSeconds = totalTimeSeconds
+        self.totalTime = totalTime
+        self.authors = authors
+        self.archiveURL = archiveURL
     }
 
     init(from decoder: Decoder) throws {
@@ -758,12 +824,133 @@ private struct LibriVoxRecord: Decodable {
         if let seconds = try? container.decode(Int.self, forKey: .totalTimeSeconds) {
             totalTimeSeconds = seconds
         } else if let seconds = try? container.decode(String.self, forKey: .totalTimeSeconds) {
-            totalTimeSeconds = Int(seconds)
+            totalTimeSeconds = Double(seconds).map { Int($0.rounded()) }
+        } else if let seconds = try? container.decode(Double.self, forKey: .totalTimeSeconds) {
+            totalTimeSeconds = Int(seconds.rounded())
         } else {
             totalTimeSeconds = nil
         }
-        authors = try container.decodeIfPresent([LibriVoxAuthor].self, forKey: .authors)
+        if let value = try? container.decode(String.self, forKey: .totalTime) {
+            totalTime = value
+        } else if let value = try? container.decode(Int.self, forKey: .totalTime) {
+            totalTime = String(value)
+        } else if let value = try? container.decode(Double.self, forKey: .totalTime) {
+            totalTime = String(value)
+        } else {
+            totalTime = nil
+        }
+        if let values = try? container.decode([LibriVoxAuthor].self, forKey: .authors) {
+            authors = values
+        } else if let value = try? container.decode(LibriVoxAuthor.self, forKey: .authors) {
+            authors = [value]
+        } else {
+            authors = nil
+        }
         archiveURL = try container.decodeIfPresent(String.self, forKey: .archiveURL)
+    }
+}
+
+private final class LibriVoxXMLParserDelegate: NSObject, XMLParserDelegate {
+    private(set) var books: [LibriVoxRecord] = []
+    private var currentBook: XMLBook?
+    private var currentAuthor: XMLAuthor?
+    private var elementStack: [String] = []
+    private var text = ""
+
+    func parser(
+        _ parser: XMLParser,
+        didStartElement elementName: String,
+        namespaceURI: String?,
+        qualifiedName qName: String?,
+        attributes attributeDict: [String: String] = [:]
+    ) {
+        let element = elementName.lowercased()
+        elementStack.append(element)
+        text = ""
+        if element == "book" {
+            currentBook = XMLBook()
+        } else if element == "author", currentBook != nil {
+            currentAuthor = XMLAuthor()
+        }
+    }
+
+    func parser(_ parser: XMLParser, foundCharacters string: String) {
+        text.append(string)
+    }
+
+    func parser(_ parser: XMLParser, foundCDATA CDATABlock: Data) {
+        if let string = String(data: CDATABlock, encoding: .utf8) {
+            text.append(string)
+        }
+    }
+
+    func parser(
+        _ parser: XMLParser,
+        didEndElement elementName: String,
+        namespaceURI: String?,
+        qualifiedName qName: String?
+    ) {
+        let element = elementName.lowercased()
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let currentAuthor {
+            switch element {
+            case "first_name": self.currentAuthor?.firstName = value
+            case "last_name": self.currentAuthor?.lastName = value
+            default: break
+            }
+            if element == "author" {
+                self.currentBook?.authors.append(currentAuthor)
+                self.currentAuthor = nil
+            }
+        } else if currentBook != nil {
+            switch element {
+            case "id": currentBook?.id = value
+            case "title": currentBook?.title = value
+            case "totaltimesecs":
+                if let seconds = Int(value) {
+                    currentBook?.totalTimeSeconds = seconds
+                } else if let seconds = Double(value) {
+                    currentBook?.totalTimeSeconds = Int(seconds.rounded())
+                }
+            case "totaltime": currentBook?.totalTime = value
+            case "url_iarchive": currentBook?.archiveURL = value
+            default: break
+            }
+            if element == "book", let currentBook {
+                books.append(currentBook.record)
+                self.currentBook = nil
+            }
+        }
+        if !elementStack.isEmpty { elementStack.removeLast() }
+        text = ""
+    }
+
+    private struct XMLBook {
+        var id = ""
+        var title = ""
+        var totalTimeSeconds: Int?
+        var totalTime: String?
+        var archiveURL: String?
+        var authors: [XMLAuthor] = []
+
+        var record: LibriVoxRecord {
+            LibriVoxRecord(
+                title: title,
+                totalTimeSeconds: totalTimeSeconds,
+                totalTime: totalTime,
+                authors: authors.map(\.record),
+                archiveURL: archiveURL
+            )
+        }
+    }
+
+    private struct XMLAuthor {
+        var firstName: String?
+        var lastName: String?
+
+        var record: LibriVoxAuthor {
+            LibriVoxAuthor(firstName: firstName, lastName: lastName)
+        }
     }
 }
 

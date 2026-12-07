@@ -294,20 +294,53 @@ private final class MockLibriVoxDurationURLProtocol: URLProtocol, @unchecked Sen
     override func startLoading() {
         let body = Data(
             """
-            {"books":[
-              {
-                "title":"The Sample Book",
-                "totaltimesecs":"47204",
-                "url_iarchive":"https://archive.org/details/the_sample_book_librivox",
-                "authors":[{"first_name":"Jane","last_name":"Example"}]
-              },
-              {
-                "title":"The Sample Book",
-                "totaltimesecs":"600",
-                "url_iarchive":"https://archive.org/details/the_sample_book_other",
-                "authors":[{"first_name":"Other","last_name":"Author"}]
-              }
-            ]}
+            <?xml version="1.0" encoding="utf-8"?>
+            <xml><books>
+              <book>
+                <id>53</id>
+                <title>Letters of Two Brides</title>
+                <totaltime>1:00:00</totaltime>
+                <totaltimesecs>3600</totaltimesecs>
+                <url_iarchive>https://archive.org/details/letters_brides_other</url_iarchive>
+                <authors><author><first_name>Other</first_name><last_name>Author</last_name></author></authors>
+              </book>
+              <book>
+                <id>52</id>
+                <title>Letters of Two Brides</title>
+                <description>Letters &amp; correspondence</description>
+                <totaltime>9:09:19</totaltime>
+                <totaltimesecs>32960</totaltimesecs>
+                <authors><author><first_name>Honoré de</first_name><last_name>Balzac</last_name></author></authors>
+              </book>
+            </books></xml>
+            """.utf8
+        )
+        guard let url = request.url,
+              let response = HTTPURLResponse(url: url, statusCode: 200,
+                                             httpVersion: nil, headerFields: nil) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            return
+        }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: body)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+}
+
+private final class MockLibriVoxFormattedDurationURLProtocol: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let body = Data(
+            """
+            <xml><books><book>
+              <title>Formatted Runtime Sample</title>
+              <totaltime>2:03:04</totaltime>
+              <authors><author><first_name>Sample</first_name><last_name>Writer</last_name></author></authors>
+            </book></books></xml>
             """.utf8
         )
         guard let url = request.url,
@@ -762,18 +795,32 @@ struct ReaderTrackerTests {
         #expect(try await provider.duration(for: "librivox-test") == nil)
     }
 
-    @Test func libriVoxAPIProvidesDurationByMatchingArchiveIdentifier() async throws {
+    @Test func libriVoxXMLProvidesDurationByMatchingTitleAndAuthor() async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [MockLibriVoxDurationURLProtocol.self]
         let provider = LibriVoxDurationProvider(
             session: URLSession(configuration: configuration)
         )
         let title = Title(
-            id: TitleID(source: .libriVox, value: "the_sample_book_librivox"),
-            name: "The Sample Book", author: "Jane Example", format: .audio,
+            id: TitleID(source: .libriVox, value: "letters_brides_librivox"),
+            name: "Letters of Two Brides", author: "Honore de Balzac", format: .audio,
             total: 0, cover: .color(hex: "#000000"))
 
-        #expect(try await provider.duration(for: title) == 47_204)
+        #expect(try await provider.duration(for: title) == 32_960)
+    }
+
+    @Test func libriVoxXMLFallsBackToFormattedTotalTime() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [MockLibriVoxFormattedDurationURLProtocol.self]
+        let provider = LibriVoxDurationProvider(
+            session: URLSession(configuration: configuration)
+        )
+        let title = Title(
+            id: TitleID(source: .libriVox, value: "formatted-runtime-sample"),
+            name: "Formatted Runtime Sample", author: "Sample Writer", format: .audio,
+            total: 0, cover: .color(hex: "#000000"))
+
+        #expect(try await provider.duration(for: title) == 7_384)
     }
 
     @Test func titleDecodingSupportsAudioMetadataAndOlderSavedTitles() throws {
