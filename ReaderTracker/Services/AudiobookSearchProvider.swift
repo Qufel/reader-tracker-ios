@@ -783,7 +783,7 @@ private struct LibriVoxRecord: Decodable {
         guard !components.isEmpty,
               components.count <= 3
         else { return nil }
-        let values = components.compactMap(Int.init)
+        let values = components.compactMap { Int($0) }
         guard values.count == components.count,
               values.allSatisfy({ $0 >= 0 }),
               values.dropFirst().allSatisfy({ $0 < 60 })
