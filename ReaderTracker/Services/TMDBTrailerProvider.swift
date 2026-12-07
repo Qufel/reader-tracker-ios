@@ -34,15 +34,15 @@ public struct TMDBVideo: Decodable, Equatable, Identifiable, Sendable {
         else { return nil }
 
         var components = URLComponents()
-        components?.scheme = "https"
-        components?.host = "www.youtube-nocookie.com"
-        components?.path = "/embed/\(key)"
-        components?.queryItems = [
+        components.scheme = "https"
+        components.host = "www.youtube-nocookie.com"
+        components.path = "/embed/\(key)"
+        components.queryItems = [
             URLQueryItem(name: "playsinline", value: "1"),
             URLQueryItem(name: "controls", value: "1"),
             URLQueryItem(name: "rel", value: "0")
         ]
-        return components?.url
+        return components.url
     }
 }
 
