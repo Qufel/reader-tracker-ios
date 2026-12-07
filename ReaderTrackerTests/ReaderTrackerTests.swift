@@ -260,6 +260,33 @@ private final class MockArchiveMetadataURLProtocol: URLProtocol, @unchecked Send
     override func stopLoading() {}
 }
 
+private final class MockArchiveMetadataWithoutRuntimeURLProtocol: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let body = Data(
+            """
+            {"files":[
+              {"name":"chapter_01_64kb.mp3","format":"64Kbps MP3","length":"100000000"},
+              {"name":"chapter_02_64kb.mp3","format":"64Kbps MP3","length":"200000000"}
+            ]}
+            """.utf8
+        )
+        guard let url = request.url,
+              let response = HTTPURLResponse(url: url, statusCode: 200,
+                                             httpVersion: nil, headerFields: nil) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            return
+        }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: body)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+}
+
 private final class MockLibriVoxDurationURLProtocol: URLProtocol, @unchecked Sendable {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -723,6 +750,16 @@ struct ReaderTrackerTests {
         )
 
         #expect(try await provider.duration(for: "librivox-test") == 5_400)
+    }
+
+    @Test func internetArchiveFileSizesAreNotReportedAsAudioDuration() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [MockArchiveMetadataWithoutRuntimeURLProtocol.self]
+        let provider = InternetArchiveAudiobookSearchProvider(
+            session: URLSession(configuration: configuration)
+        )
+
+        #expect(try await provider.duration(for: "librivox-test") == nil)
     }
 
     @Test func libriVoxAPIProvidesDurationByMatchingArchiveIdentifier() async throws {

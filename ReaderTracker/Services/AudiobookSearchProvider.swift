@@ -108,12 +108,7 @@ public struct InternetArchiveAudiobookSearchProvider {
             let duration = Self.durationInSeconds(runtime)
             if duration > 0 { return duration }
         }
-
-        let files = chapterFiles(in: metadata)
-        let duration = files.compactMap(\.length).reduce(0) { total, value in
-            total + max(0, Int((Double(value) ?? 0).rounded()))
-        }
-        return duration > 0 ? duration : nil
+        return nil
     }
 
     private func metadata(for identifier: String) async throws -> ArchiveMetadata {
@@ -212,26 +207,7 @@ public struct ITunesAudiobookSearchProvider {
     }
 
     public func search(query: String, isbn: String? = nil) async throws -> [ITunesAudiobook] {
-        guard var components = URLComponents(
-            string: "https://itunes.apple.com/\(isbn == nil ? "search" : "lookup")"
-        ) else {
-            throw ProviderError.requestFailed
-        }
-        if let isbn {
-            components.queryItems = [
-                URLQueryItem(name: "isbn", value: isbn),
-                URLQueryItem(name: "entity", value: "audiobook")
-            ]
-        } else {
-            components.queryItems = [
-                URLQueryItem(name: "term", value: query),
-                URLQueryItem(name: "entity", value: "audiobook"),
-                URLQueryItem(name: "limit", value: "50")
-            ]
-        }
-        guard let url = components.url else { throw ProviderError.requestFailed }
-
-        let results = try await results(from: url)
+        let results = try await results(from: searchURL(query: query, isbn: isbn))
         return results.compactMap { result in
             guard let trackID = result.trackID ?? result.collectionID,
                   let title = (result.trackName ?? result.collectionName)?
@@ -266,6 +242,50 @@ public struct ITunesAudiobookSearchProvider {
         return duration > 0 ? duration : nil
     }
 
+    public func duration(for title: Title) async throws -> Int? {
+        let isISBNQuery = title.name.filter(\.isNumber).count == title.name.count
+            && [10, 13].contains(title.name.count)
+        var urls: [URL] = []
+        if isISBNQuery {
+            urls.append(try searchURL(query: title.name, isbn: nil))
+        }
+        if let isbn = title.isbn?.first {
+            urls.append(try searchURL(query: title.name, isbn: isbn))
+        }
+        urls.append(try searchURL(query: title.name, isbn: nil))
+
+        for url in urls {
+            guard let match = try await results(from: url).first(where: {
+                Self.matches($0, title: title)
+            }) else { continue }
+            let duration = (match.trackTimeMillis ?? match.collectionTimeMillis ?? 0) / 1_000
+            if duration > 0 { return duration }
+        }
+        return nil
+    }
+
+    private func searchURL(query: String, isbn: String?) throws -> URL {
+        guard var components = URLComponents(
+            string: "https://itunes.apple.com/\(isbn == nil ? "search" : "lookup")"
+        ) else {
+            throw ProviderError.requestFailed
+        }
+        if let isbn {
+            components.queryItems = [
+                URLQueryItem(name: "isbn", value: isbn),
+                URLQueryItem(name: "entity", value: "audiobook")
+            ]
+        } else {
+            components.queryItems = [
+                URLQueryItem(name: "term", value: query),
+                URLQueryItem(name: "entity", value: "audiobook"),
+                URLQueryItem(name: "limit", value: "50")
+            ]
+        }
+        guard let url = components.url else { throw ProviderError.requestFailed }
+        return url
+    }
+
     private func results(from url: URL) async throws -> [ITunesResult] {
         var request = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 20)
         request.setValue("ReaderTracker/1.0", forHTTPHeaderField: "User-Agent")
@@ -292,6 +312,30 @@ public struct ITunesAudiobookSearchProvider {
             throw ProviderError.invalidResponse
         }
         return decoded.results
+    }
+
+    private static func matches(_ candidate: ITunesResult, title: Title) -> Bool {
+        guard let candidateTitle = candidate.trackName ?? candidate.collectionName else { return false }
+        let expectedTitle = normalized(title.name)
+        let actualTitle = normalized(candidateTitle)
+        guard expectedTitle == actualTitle else { return false }
+        guard title.author != "Unknown author",
+              let candidateAuthor = candidate.artistName,
+              candidateAuthor != "Unknown author"
+        else { return true }
+        let expectedAuthor = Set(normalized(title.author).split(separator: " "))
+        let actualAuthor = Set(normalized(candidateAuthor).split(separator: " "))
+        return expectedAuthor.isEmpty
+            || expectedAuthor.isSubset(of: actualAuthor)
+            || actualAuthor.isSubset(of: expectedAuthor)
+    }
+
+    private static func normalized(_ value: String) -> String {
+        value
+            .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
+            .lowercased()
+            .split { !$0.isLetter && !$0.isNumber }
+            .joined(separator: " ")
     }
 }
 
@@ -364,9 +408,8 @@ public struct LibriVoxDurationProvider {
 
     private static func matches(_ candidate: LibriVoxRecord, title: Title) -> Bool {
         guard normalized(candidate.title) == normalized(title.name) else { return false }
-        if let archiveIdentifier = candidate.archiveIdentifier,
-           archiveIdentifier.localizedCaseInsensitiveCompare(title.id.value) == .orderedSame {
-            return true
+        if let archiveIdentifier = candidate.archiveIdentifier {
+            return archiveIdentifier.localizedCaseInsensitiveCompare(title.id.value) == .orderedSame
         }
         guard title.author != "Unknown author",
               let candidateAuthors = candidate.authors,

@@ -24,6 +24,7 @@ struct EntryCardView: View {
                         ProgressView(value: progress)
                     } else if state.format == .audio && state.status == .inProgress {
                         ProgressView()
+                            .progressViewStyle(.linear)
                     }
                     Text(text).font(.caption).foregroundStyle(.secondary)
                 }

@@ -220,51 +220,71 @@ struct TitleDetailView: View {
 
     @MainActor
     private func resolveAudiobookDuration() async {
-        guard title.format == .audio, title.total <= 0 else { return }
-        var archiveError: Error?
-        do {
-            let duration: Int?
-            switch title.id.source {
-            case .libriVox:
-                duration = try await InternetArchiveAudiobookSearchProvider().duration(for: title.id.value)
-            case .iTunes:
-                duration = try await ITunesAudiobookSearchProvider().duration(for: title.id.value)
-            case .openLibrary, .custom:
-                return
-            }
-            if let duration {
+        guard title.format == .audio else { return }
+        guard title.total <= 0 || title.id.source == .libriVox else { return }
+        var lookupErrors: [String] = []
+
+        if title.id.source == .libriVox {
+            do {
+                let duration = try await LibriVoxDurationProvider().duration(for: title)
                 guard !Task.isCancelled else { return }
-                resolvedDuration = duration
-                vm.updateTitleDuration(title.id, duration: duration)
-                durationLookupError = nil
+                saveResolvedDuration(duration)
                 return
+            } catch is CancellationError {
+                return
+            } catch {
+                lookupErrors.append("LibriVox: \(error.localizedDescription)")
             }
-        } catch is CancellationError {
-            return
-        } catch {
-            archiveError = error
         }
 
-        guard title.id.source == .libriVox else {
-            durationLookupError = archiveError?.localizedDescription
-            return
+        if title.id.source == .libriVox {
+            do {
+                if let duration = try await InternetArchiveAudiobookSearchProvider().duration(for: title.id.value) {
+                    guard !Task.isCancelled else { return }
+                    saveResolvedDuration(duration)
+                    return
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                lookupErrors.append("Internet Archive: \(error.localizedDescription)")
+            }
         }
+
         do {
-            let duration = try await LibriVoxDurationProvider().duration(for: title)
+            let provider = ITunesAudiobookSearchProvider()
+            let duration: Int?
+            if title.id.source == .iTunes {
+                if let trackDuration = try await provider.duration(for: title.id.value) {
+                    duration = trackDuration
+                } else {
+                    duration = try await provider.duration(for: title)
+                }
+            } else {
+                duration = try await provider.duration(for: title)
+            }
             guard !Task.isCancelled else { return }
-            resolvedDuration = duration
-            vm.updateTitleDuration(title.id, duration: duration)
-            durationLookupError = nil
+            if let duration {
+                saveResolvedDuration(duration)
+            } else {
+                durationLookupError = lookupErrors.isEmpty
+                    ? "No runtime was reported by LibriVox, Internet Archive, or iTunes."
+                    : lookupErrors.joined(separator: " ")
+            }
         } catch is CancellationError {
             return
         } catch {
             guard !Task.isCancelled else { return }
-            if let archiveError {
-                durationLookupError = "\(archiveError.localizedDescription) LibriVox fallback: \(error.localizedDescription)"
-            } else {
-                durationLookupError = error.localizedDescription
-            }
+            lookupErrors.append("iTunes: \(error.localizedDescription)")
+            durationLookupError = lookupErrors.joined(separator: " ")
         }
+    }
+
+    @MainActor
+    private func saveResolvedDuration(_ duration: Int) {
+        resolvedDuration = duration
+        vm.updateTitleDuration(title.id, duration: duration)
+        durationLookupError = nil
     }
 
     private static func durationText(_ seconds: Int) -> String {
@@ -350,6 +370,7 @@ struct ProgressCard: View {
                     .tint(AppColors.primary)
             } else if title.format == .audio {
                 ProgressView()
+                    .progressViewStyle(.linear)
                     .tint(AppColors.primary)
             }
             let entry = vm.library.entry(for: title.id)
