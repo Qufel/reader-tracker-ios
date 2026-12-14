@@ -167,7 +167,7 @@ public struct InternetArchiveAudiobookSearchProvider {
             )
         } catch let AudiobookAPIRequestError.requestFailed(reason) {
             throw ProviderError.requestFailed(reason)
-        } catch let AudiobookAPIRequestError.httpStatus(statusCode, url) {
+        } catch let AudiobookAPIRequestError.httpStatus(statusCode, url, _) {
             throw ProviderError.requestFailed("The service returned HTTP \(statusCode) at \(url.host ?? "unknown host")\(url.path).")
         } catch AudiobookAPIRequestError.invalidResponse {
             throw ProviderError.invalidResponse
@@ -302,7 +302,7 @@ public struct ITunesAudiobookSearchProvider {
             )
         } catch let AudiobookAPIRequestError.requestFailed(reason) {
             throw ProviderError.requestFailed(reason)
-        } catch let AudiobookAPIRequestError.httpStatus(statusCode, url) {
+        } catch let AudiobookAPIRequestError.httpStatus(statusCode, url, _) {
             throw ProviderError.requestFailed("The service returned HTTP \(statusCode) at \(url.host ?? "unknown host")\(url.path).")
         } catch AudiobookAPIRequestError.invalidResponse {
             throw ProviderError.invalidResponse
@@ -381,6 +381,32 @@ public struct LibriVoxDurationProvider {
         return components.url
     }
 
+    public func rawSearchResponse(query: String) async throws -> String {
+        guard let url = Self.catalogURL(for: query) else {
+            throw ProviderError.requestFailed("Could not construct the catalog URL.")
+        }
+        do {
+            let data = try await audiobookAPIData(
+                from: url,
+                service: .libriVox,
+                lifetime: .oneDay,
+                timeout: 20,
+                session: session
+            )
+            return String(decoding: data, as: UTF8.self)
+        } catch let AudiobookAPIRequestError.httpStatus(404, _, data) {
+            return String(decoding: data, as: UTF8.self)
+        } catch let AudiobookAPIRequestError.requestFailed(reason) {
+            throw ProviderError.requestFailed(reason)
+        } catch let AudiobookAPIRequestError.httpStatus(statusCode, url, _) {
+            throw ProviderError.requestFailed(
+                "The service returned HTTP \(statusCode) at \(url.host ?? "unknown host")\(url.path)."
+            )
+        } catch AudiobookAPIRequestError.invalidResponse {
+            throw ProviderError.invalidResponse
+        }
+    }
+
     public func search(query: String) async throws -> [LibriVoxAudiobook] {
         let records = try await fetchRecords(query: query)
         return records.map { record in
@@ -423,10 +449,12 @@ public struct LibriVoxDurationProvider {
             )
         } catch let AudiobookAPIRequestError.requestFailed(reason) {
             throw ProviderError.requestFailed(reason)
-        } catch let AudiobookAPIRequestError.httpStatus(404, _) {
+        } catch let AudiobookAPIRequestError.httpStatus(404, _, _) {
             return []
-        } catch let AudiobookAPIRequestError.httpStatus(statusCode, url) {
-            throw ProviderError.requestFailed("The service returned HTTP \(statusCode) at \(url.host ?? "unknown host")\(url.path).")
+        } catch let AudiobookAPIRequestError.httpStatus(statusCode, url, _) {
+            throw ProviderError.requestFailed(
+                "The service returned HTTP \(statusCode) at \(url.host ?? "unknown host")\(url.path)."
+            )
         } catch AudiobookAPIRequestError.invalidResponse {
             throw ProviderError.invalidResponse
         }
@@ -934,7 +962,7 @@ private struct ITunesResult: Decodable {
 
 private enum AudiobookAPIRequestError: Error {
     case requestFailed(String)
-    case httpStatus(Int, URL)
+    case httpStatus(Int, URL, Data)
     case invalidResponse
 }
 
@@ -1101,7 +1129,7 @@ private func audiobookAPIData(
         if let stale = await cache.load(url, maxAge: service.maximumStaleCacheAge) {
             return stale
         }
-        throw AudiobookAPIRequestError.httpStatus(http.statusCode, http.url ?? url)
+        throw AudiobookAPIRequestError.httpStatus(http.statusCode, http.url ?? url, data)
     }
 
     await cache.save(data, for: url)

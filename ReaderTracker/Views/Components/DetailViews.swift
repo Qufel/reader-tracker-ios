@@ -496,6 +496,7 @@ private struct AudiobookDataDebugView: View {
     let title: Title
     let entry: LibraryEntry?
     let sessions: [Session]
+    @State private var rawLibriVoxResponse = "Loading…"
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -522,6 +523,7 @@ private struct AudiobookDataDebugView: View {
                     Link("Open LibriVox API call", destination: apiURL)
                         .font(.caption)
                 }
+                row("Raw LibriVox API result", rawLibriVoxResponse)
                 row("Playable", title.isPlayableAudiobook ? "Yes" : "No")
                 row("Custom entry", title.isCustom ? "Yes" : "No")
                 row("Library status", entry?.status.rawValue ?? "Not in library")
@@ -538,6 +540,21 @@ private struct AudiobookDataDebugView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.white, in: RoundedRectangle(cornerRadius: 16))
         .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color(.systemGray4), lineWidth: 0.5))
+        .task(id: title.name) {
+            await loadRawLibriVoxResponse()
+        }
+    }
+
+    @MainActor
+    private func loadRawLibriVoxResponse() async {
+        do {
+            rawLibriVoxResponse = try await LibriVoxDurationProvider()
+                .rawSearchResponse(query: title.name)
+        } catch is CancellationError {
+            return
+        } catch {
+            rawLibriVoxResponse = "Request failed: \(error.localizedDescription)"
+        }
     }
 
     private var coverDescription: String {

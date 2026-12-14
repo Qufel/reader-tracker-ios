@@ -876,6 +876,20 @@ struct ReaderTrackerTests {
         #expect(queryItems.first(where: { $0.name == "limit" })?.value == "50")
     }
 
+    @Test func libriVoxRawSearchResponseReturnsUnmodifiedJSONBody() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [MockLibriVoxSearchURLProtocol.self]
+        let provider = LibriVoxDurationProvider(
+            session: URLSession(configuration: configuration)
+        )
+
+        let response = try await provider.rawSearchResponse(query: "Letters of Two Brides")
+
+        #expect(response.contains(#""books":[{"id":"52""#))
+        #expect(response.contains(#""totaltimesecs":32960"#))
+        #expect(!response.contains("<xml>"))
+    }
+
     @Test func libriVoxJSONFallsBackToFormattedTotalTime() async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [MockLibriVoxFormattedDurationURLProtocol.self]
