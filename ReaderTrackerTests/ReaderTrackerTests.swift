@@ -985,6 +985,30 @@ struct ReaderTrackerTests {
         try? FileManager.default.removeItem(at: temporaryDirectory)
     }
 
+    @Test func appCacheClearsDiskAndURLResponseCaches() throws {
+        let temporaryDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: temporaryDirectory, withIntermediateDirectories: true)
+        try Data("cached".utf8).write(to: temporaryDirectory.appendingPathComponent("entry"))
+
+        let url = URL(string: "https://example.com/cache-test")!
+        let request = URLRequest(url: url)
+        let response = HTTPURLResponse(
+            url: url,
+            statusCode: 200,
+            httpVersion: nil,
+            headerFields: ["Cache-Control": "max-age=3600"]
+        )!
+        let urlCache = URLCache(memoryCapacity: 1024, diskCapacity: 0, directory: nil)
+        urlCache.storeCachedResponse(CachedURLResponse(response: response, data: Data("cached".utf8)), for: request)
+        #expect(urlCache.cachedResponse(for: request) != nil)
+
+        AppCache.clear(directory: temporaryDirectory, urlCache: urlCache)
+
+        #expect(FileManager.default.fileExists(atPath: temporaryDirectory.path) == false)
+        #expect(urlCache.cachedResponse(for: request) == nil)
+    }
+
     @Test func openLibrarySearchIgnoresBlankQuery() async throws {
         let provider = OpenLibrarySearchProvider()
         #expect(try await provider.search(query: "   ") == [])

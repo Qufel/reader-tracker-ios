@@ -6,9 +6,12 @@
 //
 
 import SwiftUI
+import UIKit
 
 @main
 struct ReaderTrackerApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+
     init() {
         URLCache.shared = URLCache(
             memoryCapacity: 50 * 1024 * 1024,
@@ -24,5 +27,11 @@ struct ReaderTrackerApp: App {
         WindowGroup {
             ContentView(library: libraryViewModel)
         }
+    }
+}
+
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    func applicationWillTerminate(_ application: UIApplication) {
+        AppCache.clear()
     }
 }
