@@ -517,6 +517,11 @@ private struct AudiobookDataDebugView: View {
                 row("Internet Archive IDs", title.internetArchiveIdentifiers?.joined(separator: ", ") ?? "—")
                 row("ISBN", title.isbn?.joined(separator: ", ") ?? "—")
                 row("Audio preview URL", title.audioPreviewURL?.absoluteString ?? "—")
+                if let apiURL = LibriVoxDurationProvider.catalogURL(for: title.name) {
+                    row("LibriVox API call", apiURL.absoluteString)
+                    Link("Open LibriVox API call", destination: apiURL)
+                        .font(.caption)
+                }
                 row("Playable", title.isPlayableAudiobook ? "Yes" : "No")
                 row("Custom entry", title.isCustom ? "Yes" : "No")
                 row("Library status", entry?.status.rawValue ?? "Not in library")

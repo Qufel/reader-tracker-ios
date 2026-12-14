@@ -897,6 +897,22 @@ struct ReaderTrackerTests {
         #expect(try await provider.duration(for: title) == 32_960)
     }
 
+    @Test func libriVoxCatalogURLUsesExactQueryAndSupportedFields() throws {
+        let url = try #require(
+            LibriVoxDurationProvider.catalogURL(for: "Letters & Two Brides")
+        )
+        let components = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false))
+        let queryItems = try #require(components.queryItems)
+
+        #expect(components.host == "librivox.org")
+        #expect(components.path == "/api/feed/audiobooks/")
+        #expect(queryItems.first(where: { $0.name == "title" })?.value == "Letters & Two Brides")
+        #expect(queryItems.first(where: { $0.name == "format" })?.value == "xml")
+        #expect(queryItems.first(where: { $0.name == "extended" })?.value == "1")
+        #expect(queryItems.first(where: { $0.name == "coverart" })?.value == "1")
+        #expect(queryItems.first(where: { $0.name == "limit" })?.value == "50")
+    }
+
     @Test func libriVoxXMLFallsBackToFormattedTotalTime() async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [MockLibriVoxFormattedDurationURLProtocol.self]

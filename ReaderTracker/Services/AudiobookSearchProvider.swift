@@ -366,6 +366,24 @@ public struct LibriVoxDurationProvider {
         self.session = session
     }
 
+    public static func catalogURL(for query: String) -> URL? {
+        guard var components = URLComponents(string: "https://librivox.org/api/feed/audiobooks/") else {
+            return nil
+        }
+        components.queryItems = [
+            URLQueryItem(name: "title", value: query),
+            URLQueryItem(name: "format", value: "xml"),
+            URLQueryItem(name: "extended", value: "1"),
+            URLQueryItem(name: "coverart", value: "1"),
+            URLQueryItem(
+                name: "fields",
+                value: "id,title,description,totaltime,totaltimesecs,authors,url_iarchive,coverart_thumbnail"
+            ),
+            URLQueryItem(name: "limit", value: "50")
+        ]
+        return components.url
+    }
+
     public func search(query: String) async throws -> [LibriVoxAudiobook] {
         let records = try await fetchRecords(query: query)
         return records.map { record in
@@ -393,21 +411,7 @@ public struct LibriVoxDurationProvider {
     }
 
     private func fetchRecords(query: String) async throws -> [LibriVoxRecord] {
-        guard var components = URLComponents(string: "https://librivox.org/api/feed/audiobooks/") else {
-            throw ProviderError.requestFailed("Could not construct the catalog URL.")
-        }
-        components.queryItems = [
-            URLQueryItem(name: "title", value: query),
-            URLQueryItem(name: "format", value: "xml"),
-            URLQueryItem(name: "extended", value: "1"),
-            URLQueryItem(name: "coverart", value: "1"),
-            URLQueryItem(
-                name: "fields",
-                value: "id,title,description,totaltime,totaltimesecs,authors,url_iarchive,coverart_thumbnail"
-            ),
-            URLQueryItem(name: "limit", value: "50")
-        ]
-        guard let url = components.url else {
+        guard let url = Self.catalogURL(for: query) else {
             throw ProviderError.requestFailed("Could not construct the catalog URL.")
         }
 
