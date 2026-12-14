@@ -142,60 +142,12 @@ struct TitleDetailView: View {
                         ProgressCard(title: displayTitle, vm: vm)
                     }
 
-                    if vm.library.isRemovedFromLibrary(title.id) {
-                        primaryAction("Add Back to Library", icon: "tray.and.arrow.up") {
-                            vm.restoreToLibrary(title.id)
-                        }
-                    } else if entry.status == .inProgress {
-                        VStack(spacing: 10) {
-                            primaryAction(title.format == .print ? "Log Reading Session" : "Log Listening Session",
-                                          icon: "plus.circle") {
-                                showingLogSession = true
-                            }
-                            Button("Mark Finished", systemImage: "checkmark") {
-                                detailVM.markFinished()
-                            }
-                            .frame(maxWidth: .infinity)
-                            .buttonStyle(.bordered)
-                            .tint(themeColor)
-                        }
-                    } else if entry.status == .want {
-                        primaryAction(title.format == .print ? "Start Reading" : "Start Listening",
-                                      icon: title.format == .print ? "book" : "headphones") {
-                            detailVM.startReading()
-                        }
-                    }
-
-                    mediaActions
+                    actionButtons(entry: entry)
                     SessionList(title: title, vm: vm)
                     NotesEditor(title: title, vm: vm, entry: entry)
                 } else {
-                    primaryAction(title.format == .print ? "Start Reading" : "Start Listening",
-                                  icon: title.format == .print ? "book" : "headphones") {
-                        vm.addTitle(displayTitle, status: .inProgress)
-                    }
-                    Button("Add to Want", systemImage: "bookmark") {
-                        vm.addTitle(displayTitle, status: .want)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .buttonStyle(.bordered)
-                    .tint(themeColor)
-                    mediaActions
+                    actionButtons(entry: nil)
                     NotesEditor(title: title, vm: vm, entry: nil)
-                }
-
-                if title.isCustom {
-                    Button("Delete Custom Entry", role: .destructive) { showingDeleteConfirmation = true }
-                        .frame(maxWidth: .infinity)
-                        .buttonStyle(.bordered)
-                        .confirmationDialog("Delete Custom Entry?", isPresented: $showingDeleteConfirmation) {
-                            Button("Delete", role: .destructive) {
-                                vm.deleteCustomEntry(title.id)
-                                dismiss()
-                            }
-                        } message: {
-                            Text("This removes the title and all of its reading sessions.")
-                        }
                 }
             }
             .padding(.horizontal, 32)
@@ -312,8 +264,49 @@ struct TitleDetailView: View {
     }
 
     @ViewBuilder
-    private var mediaActions: some View {
+    private func actionButtons(entry: LibraryEntry?) -> some View {
         VStack(spacing: 8) {
+            if let entry {
+                if vm.library.isRemovedFromLibrary(title.id) {
+                    primaryAction("Add Back to Library", icon: "tray.and.arrow.up") {
+                        vm.restoreToLibrary(title.id)
+                    }
+                } else if entry.status == .inProgress {
+                    primaryAction(title.format == .print ? "Log Reading Session" : "Log Listening Session",
+                                  icon: "plus.circle") {
+                        showingLogSession = true
+                    }
+                    Button {
+                        detailVM.markFinished()
+                    } label: {
+                        Label("Mark Finished", systemImage: "checkmark")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .buttonStyle(.bordered)
+                    .tint(themeColor)
+                } else if entry.status == .want {
+                    primaryAction(title.format == .print ? "Start Reading" : "Start Listening",
+                                  icon: title.format == .print ? "book" : "headphones") {
+                        detailVM.startReading()
+                    }
+                }
+            } else {
+                primaryAction(title.format == .print ? "Start Reading" : "Start Listening",
+                              icon: title.format == .print ? "book" : "headphones") {
+                    vm.addTitle(displayTitle, status: .inProgress)
+                }
+                Button {
+                    vm.addTitle(displayTitle, status: .want)
+                } label: {
+                    Label("Add to Want", systemImage: "bookmark")
+                        .frame(maxWidth: .infinity)
+                }
+                .frame(maxWidth: .infinity)
+                .buttonStyle(.bordered)
+                .tint(themeColor)
+            }
+
             if title.format == .print {
                 Button {
                     showingReadingSample = true
@@ -321,6 +314,7 @@ struct TitleDetailView: View {
                     Label("Read Sample", systemImage: "book")
                         .frame(maxWidth: .infinity)
                 }
+                .frame(maxWidth: .infinity)
                 .buttonStyle(.bordered)
                 .tint(themeColor)
             } else if title.isPlayableAudiobook {
@@ -330,6 +324,7 @@ struct TitleDetailView: View {
                     Label("Listen", systemImage: "headphones")
                         .frame(maxWidth: .infinity)
                 }
+                .frame(maxWidth: .infinity)
                 .buttonStyle(.bordered)
                 .tint(themeColor)
             }
@@ -341,10 +336,28 @@ struct TitleDetailView: View {
                     Label("Trailer", systemImage: "play.rectangle")
                         .frame(maxWidth: .infinity)
                 }
+                .frame(maxWidth: .infinity)
                 .buttonStyle(.bordered)
                 .tint(themeColor)
             }
+
+            if title.isCustom {
+                Button("Delete Custom Entry", role: .destructive) {
+                    showingDeleteConfirmation = true
+                }
+                .frame(maxWidth: .infinity)
+                .buttonStyle(.bordered)
+                .confirmationDialog("Delete Custom Entry?", isPresented: $showingDeleteConfirmation) {
+                    Button("Delete", role: .destructive) {
+                        vm.deleteCustomEntry(title.id)
+                        dismiss()
+                    }
+                } message: {
+                    Text("This removes the title and all of its reading sessions.")
+                }
+            }
         }
+        .frame(maxWidth: .infinity)
     }
 }
 
