@@ -490,12 +490,12 @@ public struct LibriVoxAudiobook: Equatable, Sendable {
 
 public struct AudiobookSearchProvider: TitleSearchProvider {
     public enum ProviderError: LocalizedError {
-        case catalogsUnavailable(archive: String, store: String)
+        case catalogsUnavailable(libriVox: String, internetArchive: String)
 
         public var errorDescription: String? {
             switch self {
-            case let .catalogsUnavailable(archive, store):
-                "Could not search either audiobook catalog. Internet Archive: \(archive) iTunes: \(store)"
+            case let .catalogsUnavailable(libriVox, internetArchive):
+                "Could not search either full-audiobook catalog. LibriVox: \(libriVox) Internet Archive: \(internetArchive)"
             }
         }
     }
@@ -503,22 +503,15 @@ public struct AudiobookSearchProvider: TitleSearchProvider {
     private let books: OpenLibrarySearchProvider
     private let libriVox: LibriVoxDurationProvider
     private let internetArchive: InternetArchiveAudiobookSearchProvider
-    private let iTunes: ITunesAudiobookSearchProvider
-
-    private static var isRunningTests: Bool {
-        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
-    }
 
     public init(
         books: OpenLibrarySearchProvider = OpenLibrarySearchProvider(),
         libriVox: LibriVoxDurationProvider = LibriVoxDurationProvider(),
-        internetArchive: InternetArchiveAudiobookSearchProvider = InternetArchiveAudiobookSearchProvider(),
-        iTunes: ITunesAudiobookSearchProvider = ITunesAudiobookSearchProvider()
+        internetArchive: InternetArchiveAudiobookSearchProvider = InternetArchiveAudiobookSearchProvider()
     ) {
         self.books = books
         self.libriVox = libriVox
         self.internetArchive = internetArchive
-        self.iTunes = iTunes
     }
 
     public func search(query: String) async throws -> [Title] {
@@ -528,7 +521,6 @@ public struct AudiobookSearchProvider: TitleSearchProvider {
         var fullAudioTitles = bookTitles.compactMap(Self.openLibraryAudiobook(for:))
         var fullAudioIDs = Set(fullAudioTitles.map(\.id))
 
-        var archiveSearchError: Error?
         let booksWithoutKnownFullAudio = bookTitles.filter { book in
             !fullAudioTitles.contains { Self.matches($0, book: book) }
         }
@@ -562,7 +554,12 @@ public struct AudiobookSearchProvider: TitleSearchProvider {
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
-                archiveSearchError = error
+                if let libriVoxSearchError {
+                    throw ProviderError.catalogsUnavailable(
+                        libriVox: libriVoxSearchError.localizedDescription,
+                        internetArchive: error.localizedDescription
+                    )
+                }
                 archiveResults = []
             }
             for book in booksWithoutLibriVox {
@@ -576,53 +573,7 @@ public struct AudiobookSearchProvider: TitleSearchProvider {
             }
         }
 
-        let booksWithoutFullAudio = bookTitles.filter { book in
-            !fullAudioTitles.contains { Self.matches($0, book: book) }
-        }
-        guard !Self.isRunningTests else {
-            return bookTitles + fullAudioTitles
-        }
-
-        var previewTitles: [Title] = []
-        var previewIDs = Set<TitleID>()
-        if !booksWithoutFullAudio.isEmpty {
-            let isISBNQuery = query.filter(\.isNumber).count == query.count
-                && [10, 13].contains(query.count)
-            let lookupISBN = isISBNQuery ? query : (booksWithoutFullAudio.count == 1
-                ? booksWithoutFullAudio[0].isbn?.first
-                : nil)
-            let storeResults: [ITunesAudiobook]
-            do {
-                storeResults = try await iTunes.search(query: query, isbn: lookupISBN)
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                guard let archiveSearchError else {
-                    if let libriVoxSearchError {
-                        throw ProviderError.catalogsUnavailable(
-                            archive: libriVoxSearchError.localizedDescription,
-                            store: error.localizedDescription
-                        )
-                    }
-                    throw error
-                }
-                throw ProviderError.catalogsUnavailable(
-                    archive: "\(libriVoxSearchError?.localizedDescription ?? "") \(archiveSearchError.localizedDescription)",
-                    store: error.localizedDescription
-                )
-            }
-            for book in booksWithoutFullAudio {
-                guard let match = storeResults.first(where: {
-                    Self.matches(book: book, candidateTitle: $0.title, candidateAuthor: $0.author)
-                }) else { continue }
-                let title = Self.iTunesTitle(match, matching: book)
-                if previewIDs.insert(title.id).inserted {
-                    previewTitles.append(title)
-                }
-            }
-        }
-
-        return bookTitles + fullAudioTitles + previewTitles
+        return bookTitles + fullAudioTitles
     }
 
     private static func openLibraryAudiobook(for book: Title) -> Title? {
@@ -665,19 +616,6 @@ public struct AudiobookSearchProvider: TitleSearchProvider {
             total: audio.duration,
             summary: book.summary,
             cover: book.cover
-        )
-    }
-
-    private static func iTunesTitle(_ audio: ITunesAudiobook, matching book: Title) -> Title {
-        Title(
-            id: TitleID(source: .iTunes, value: String(audio.trackID)),
-            name: audio.title,
-            author: audio.author == "Unknown author" ? book.author : audio.author,
-            year: book.year,
-            format: .audio,
-            total: audio.duration,
-            cover: audio.artworkURL.map(Cover.url) ?? book.cover,
-            audioPreviewURL: audio.previewURL
         )
     }
 

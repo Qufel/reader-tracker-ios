@@ -744,15 +744,14 @@ struct ReaderTrackerTests {
         #expect(titles.first?.cover == .url(URL(string: "https://covers.openlibrary.org/b/id/123-L.jpg")!))
     }
 
-    @Test func audiobookSearchDoesNotFallBackToITunesInTestingProcess() async throws {
+    @Test func audiobookSearchDoesNotFallBackToITunes() async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [MockAudiobookSearchURLProtocol.self]
         let session = URLSession(configuration: configuration)
         let provider = AudiobookSearchProvider(
             books: OpenLibrarySearchProvider(session: session),
             libriVox: LibriVoxDurationProvider(session: session),
-            internetArchive: InternetArchiveAudiobookSearchProvider(session: session),
-            iTunes: ITunesAudiobookSearchProvider(session: session)
+            internetArchive: InternetArchiveAudiobookSearchProvider(session: session)
         )
 
         let titles = try await provider.search(query: "Audiobook Search Sample")
@@ -778,8 +777,7 @@ struct ReaderTrackerTests {
         let provider = AudiobookSearchProvider(
             books: OpenLibrarySearchProvider(session: session),
             libriVox: LibriVoxDurationProvider(session: session),
-            internetArchive: InternetArchiveAudiobookSearchProvider(session: session),
-            iTunes: ITunesAudiobookSearchProvider(session: session)
+            internetArchive: InternetArchiveAudiobookSearchProvider(session: session)
         )
 
         let titles = try await provider.search(query: "LibriVox Shortcut Sample")
@@ -789,15 +787,14 @@ struct ReaderTrackerTests {
         #expect(audiobook.isPlayableAudiobook)
     }
 
-    @Test func audiobookSearchFindsInternetArchiveFullAudioBeforeITunes() async throws {
+    @Test func audiobookSearchFindsInternetArchiveFullAudio() async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [MockInternetArchiveSearchURLProtocol.self]
         let session = URLSession(configuration: configuration)
         let provider = AudiobookSearchProvider(
             books: OpenLibrarySearchProvider(session: session),
             libriVox: LibriVoxDurationProvider(session: session),
-            internetArchive: InternetArchiveAudiobookSearchProvider(session: session),
-            iTunes: ITunesAudiobookSearchProvider(session: session)
+            internetArchive: InternetArchiveAudiobookSearchProvider(session: session)
         )
 
         let titles = try await provider.search(query: "Archive Search Sample")
@@ -808,15 +805,14 @@ struct ReaderTrackerTests {
         #expect(audiobook.total == 7_200)
     }
 
-    @Test func audiobookSearchPrefersLibriVoxFullAudioOverITunesPreview() async throws {
+    @Test func audiobookSearchFindsLibriVoxFullAudio() async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [MockLibriVoxSearchURLProtocol.self]
         let session = URLSession(configuration: configuration)
         let provider = AudiobookSearchProvider(
             books: OpenLibrarySearchProvider(session: session),
             libriVox: LibriVoxDurationProvider(session: session),
-            internetArchive: InternetArchiveAudiobookSearchProvider(session: session),
-            iTunes: ITunesAudiobookSearchProvider(session: session)
+            internetArchive: InternetArchiveAudiobookSearchProvider(session: session)
         )
 
         let titles = try await provider.search(query: "Letters of Two Brides")
