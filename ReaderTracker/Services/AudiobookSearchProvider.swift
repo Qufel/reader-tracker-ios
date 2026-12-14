@@ -41,12 +41,12 @@ public struct ITunesAudiobook: Equatable, Sendable {
 
 public struct InternetArchiveAudiobookSearchProvider {
     public enum ProviderError: LocalizedError {
-        case requestFailed
+        case requestFailed(String)
         case invalidResponse
 
         public var errorDescription: String? {
             switch self {
-            case .requestFailed: "Could not reach Internet Archive."
+            case let .requestFailed(reason): "Could not reach Internet Archive: \(reason)"
             case .invalidResponse: "Internet Archive returned an unexpected response."
             }
         }
@@ -60,7 +60,7 @@ public struct InternetArchiveAudiobookSearchProvider {
 
     public func search(query: String) async throws -> [InternetArchiveAudiobook] {
         guard var components = URLComponents(string: "https://archive.org/advancedsearch.php") else {
-            throw ProviderError.requestFailed
+            throw ProviderError.requestFailed("Could not construct the search URL.")
         }
         components.queryItems = [
             URLQueryItem(
@@ -76,7 +76,9 @@ public struct InternetArchiveAudiobookSearchProvider {
             URLQueryItem(name: "page", value: "1"),
             URLQueryItem(name: "output", value: "json")
         ]
-        guard let url = components.url else { throw ProviderError.requestFailed }
+        guard let url = components.url else {
+            throw ProviderError.requestFailed("Could not construct the search URL.")
+        }
 
         let data = try await requestData(url, lifetime: .oneDay)
         let response: ArchiveSearchResponse
@@ -117,7 +119,7 @@ public struct InternetArchiveAudiobookSearchProvider {
 
     private func metadata(for identifier: String) async throws -> ArchiveMetadata {
         guard let url = URL(string: "https://archive.org/metadata/\(identifier)") else {
-            throw ProviderError.requestFailed
+            throw ProviderError.requestFailed("Could not construct the metadata URL.")
         }
         let data = try await requestData(url, lifetime: .thirtyDays)
         do {
@@ -166,8 +168,10 @@ public struct InternetArchiveAudiobookSearchProvider {
                 timeout: 30,
                 session: session
             )
-        } catch AudiobookAPIRequestError.requestFailed {
-            throw ProviderError.requestFailed
+        } catch let AudiobookAPIRequestError.requestFailed(reason) {
+            throw ProviderError.requestFailed(reason)
+        } catch let AudiobookAPIRequestError.httpStatus(statusCode) {
+            throw ProviderError.requestFailed("The service returned HTTP \(statusCode).")
         } catch AudiobookAPIRequestError.invalidResponse {
             throw ProviderError.invalidResponse
         }
@@ -188,12 +192,12 @@ public struct InternetArchiveAudiobookSearchProvider {
 
 public struct ITunesAudiobookSearchProvider {
     public enum ProviderError: LocalizedError {
-        case requestFailed
+        case requestFailed(String)
         case invalidResponse
 
         public var errorDescription: String? {
             switch self {
-            case .requestFailed: "Could not reach the iTunes audiobook catalog."
+            case let .requestFailed(reason): "Could not reach the iTunes audiobook catalog: \(reason)"
             case .invalidResponse: "iTunes returned an unexpected response."
             }
         }
@@ -229,13 +233,15 @@ public struct ITunesAudiobookSearchProvider {
 
     public func duration(for trackID: String) async throws -> Int? {
         guard var components = URLComponents(string: "https://itunes.apple.com/lookup") else {
-            throw ProviderError.requestFailed
+            throw ProviderError.requestFailed("Could not construct the lookup URL.")
         }
         components.queryItems = [
             URLQueryItem(name: "id", value: trackID),
             URLQueryItem(name: "entity", value: "audiobook")
         ]
-        guard let url = components.url else { throw ProviderError.requestFailed }
+        guard let url = components.url else {
+            throw ProviderError.requestFailed("Could not construct the lookup URL.")
+        }
         guard let result = try await results(from: url).first else { return nil }
         let duration = (result.trackTimeMillis ?? result.collectionTimeMillis ?? 0) / 1_000
         return duration > 0 ? duration : nil
@@ -267,7 +273,7 @@ public struct ITunesAudiobookSearchProvider {
         guard var components = URLComponents(
             string: "https://itunes.apple.com/\(isbn == nil ? "search" : "lookup")"
         ) else {
-            throw ProviderError.requestFailed
+            throw ProviderError.requestFailed("Could not construct the search URL.")
         }
         if let isbn {
             components.queryItems = [
@@ -281,7 +287,9 @@ public struct ITunesAudiobookSearchProvider {
                 URLQueryItem(name: "limit", value: "50")
             ]
         }
-        guard let url = components.url else { throw ProviderError.requestFailed }
+        guard let url = components.url else {
+            throw ProviderError.requestFailed("Could not construct the search URL.")
+        }
         return url
     }
 
@@ -295,8 +303,10 @@ public struct ITunesAudiobookSearchProvider {
                 timeout: 20,
                 session: session
             )
-        } catch AudiobookAPIRequestError.requestFailed {
-            throw ProviderError.requestFailed
+        } catch let AudiobookAPIRequestError.requestFailed(reason) {
+            throw ProviderError.requestFailed(reason)
+        } catch let AudiobookAPIRequestError.httpStatus(statusCode) {
+            throw ProviderError.requestFailed("The service returned HTTP \(statusCode).")
         } catch AudiobookAPIRequestError.invalidResponse {
             throw ProviderError.invalidResponse
         }
@@ -337,13 +347,13 @@ public struct ITunesAudiobookSearchProvider {
 
 public struct LibriVoxDurationProvider {
     public enum ProviderError: LocalizedError {
-        case requestFailed
+        case requestFailed(String)
         case invalidResponse
         case noMatchingAudiobook
 
         public var errorDescription: String? {
             switch self {
-            case .requestFailed: "Could not reach the LibriVox catalog."
+            case let .requestFailed(reason): "Could not reach the LibriVox catalog: \(reason)"
             case .invalidResponse: "LibriVox returned an unexpected response."
             case .noMatchingAudiobook: "LibriVox did not return a matching audiobook duration."
             }
@@ -382,7 +392,7 @@ public struct LibriVoxDurationProvider {
 
     private func fetchRecords(query: String) async throws -> [LibriVoxRecord] {
         guard var components = URLComponents(string: "https://librivox.org/api/feed/audiobooks/") else {
-            throw ProviderError.requestFailed
+            throw ProviderError.requestFailed("Could not construct the catalog URL.")
         }
         components.queryItems = [
             URLQueryItem(name: "title", value: query),
@@ -391,7 +401,9 @@ public struct LibriVoxDurationProvider {
             URLQueryItem(name: "fields", value: "id,title,totaltime,totaltimesecs,authors,url_iarchive"),
             URLQueryItem(name: "limit", value: "50")
         ]
-        guard let url = components.url else { throw ProviderError.requestFailed }
+        guard let url = components.url else {
+            throw ProviderError.requestFailed("Could not construct the catalog URL.")
+        }
 
         let data: Data
         do {
@@ -402,8 +414,10 @@ public struct LibriVoxDurationProvider {
                 timeout: 20,
                 session: session
             )
-        } catch AudiobookAPIRequestError.requestFailed {
-            throw ProviderError.requestFailed
+        } catch let AudiobookAPIRequestError.requestFailed(reason) {
+            throw ProviderError.requestFailed(reason)
+        } catch let AudiobookAPIRequestError.httpStatus(statusCode) {
+            throw ProviderError.requestFailed("The service returned HTTP \(statusCode).")
         } catch AudiobookAPIRequestError.invalidResponse {
             throw ProviderError.invalidResponse
         }
@@ -959,7 +973,8 @@ private struct ITunesResult: Decodable {
 }
 
 private enum AudiobookAPIRequestError: Error {
-    case requestFailed
+    case requestFailed(String)
+    case httpStatus(Int)
     case invalidResponse
 }
 
@@ -1111,7 +1126,7 @@ private func audiobookAPIData(
         if let stale = await cache.load(url, maxAge: service.maximumStaleCacheAge) {
             return stale
         }
-        throw AudiobookAPIRequestError.requestFailed
+        throw AudiobookAPIRequestError.requestFailed(error.localizedDescription)
     }
     guard let http = response as? HTTPURLResponse else {
         throw AudiobookAPIRequestError.invalidResponse
@@ -1126,7 +1141,7 @@ private func audiobookAPIData(
         if let stale = await cache.load(url, maxAge: service.maximumStaleCacheAge) {
             return stale
         }
-        throw AudiobookAPIRequestError.requestFailed
+        throw AudiobookAPIRequestError.httpStatus(http.statusCode)
     }
 
     await cache.save(data, for: url)
