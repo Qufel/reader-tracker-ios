@@ -168,53 +168,9 @@ private final class MockAudiobookShortcutURLProtocol: URLProtocol, @unchecked Se
                 }]}
                 """.utf8
             )
+        } else if request.url?.host == "itunes.apple.com" {
+            body = Data(#"{"resultCount":0,"results":[]}"#.utf8)
         } else {
-            body = Data()
-        }
-        guard let url = request.url,
-              let response = HTTPURLResponse(url: url, statusCode: 200,
-                                             httpVersion: nil, headerFields: nil) else {
-            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
-            return
-        }
-        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: body)
-        client?.urlProtocolDidFinishLoading(self)
-    }
-
-    override func stopLoading() {}
-}
-
-private final class MockInternetArchiveSearchURLProtocol: URLProtocol, @unchecked Sendable {
-    override class func canInit(with request: URLRequest) -> Bool { true }
-    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-
-    override func startLoading() {
-        let body: Data
-        switch request.url?.host {
-        case "openlibrary.org":
-            body = Data(
-                """
-                {"docs":[{
-                  "key":"/works/OL700003W",
-                  "title":"Archive Search Sample",
-                  "author_name":["Sample Writer"]
-                }]}
-                """.utf8
-            )
-        case "archive.org":
-            body = Data(
-                """
-                {"response":{"docs":[{
-                  "identifier":"archive_librivox_sample",
-                  "title":"Archive Search Sample",
-                  "creator":["Sample Writer"],
-                  "year":2021,
-                  "runtime":"02:00:00"
-                }]}}
-                """.utf8
-            )
-        default:
             body = Data()
         }
         guard let url = request.url,
@@ -256,9 +212,19 @@ private final class MockLibriVoxSearchURLProtocol: URLProtocol, @unchecked Senda
                   <title>Letters of Two Brides</title>
                   <totaltime>9:09:20</totaltime>
                   <totaltimesecs>32960</totaltimesecs>
-                  <url_iarchive>https://archive.org/details/letters_brides_0709_librivox</url_iarchive>
                   <authors><author><first_name>Honoré de</first_name><last_name>Balzac</last_name></author></authors>
                 </book></books></xml>
+                """.utf8
+            )
+        case "itunes.apple.com":
+            body = Data(
+                """
+                {"resultCount":1,"results":[{
+                  "trackId":700004,
+                  "trackName":"Letters of Two Brides",
+                  "previewUrl":"https://audio.example.com/preview.m4a",
+                  "trackTimeMillis":0
+                }]}
                 """.utf8
             )
         case "archive.org":
@@ -744,20 +710,23 @@ struct ReaderTrackerTests {
         #expect(titles.first?.cover == .url(URL(string: "https://covers.openlibrary.org/b/id/123-L.jpg")!))
     }
 
-    @Test func audiobookSearchDoesNotFallBackToITunes() async throws {
+    @Test func audiobookSearchUsesITunesAsThePrimaryAudioSource() async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [MockAudiobookSearchURLProtocol.self]
         let session = URLSession(configuration: configuration)
         let provider = AudiobookSearchProvider(
             books: OpenLibrarySearchProvider(session: session),
             libriVox: LibriVoxDurationProvider(session: session),
-            internetArchive: InternetArchiveAudiobookSearchProvider(session: session)
+            iTunes: ITunesAudiobookSearchProvider(session: session)
         )
 
         let titles = try await provider.search(query: "Audiobook Search Sample")
 
         #expect(titles.filter { $0.format == .print }.count == 1)
-        #expect(titles.filter { $0.format == .audio }.isEmpty)
+        let audiobook = try #require(titles.first { $0.format == .audio })
+        #expect(audiobook.id == TitleID(source: .iTunes, value: "700001"))
+        #expect(audiobook.total == 180)
+        #expect(audiobook.isPlayableAudiobook)
     }
 
     @Test func itunesLookupProvidesAudiobookDuration() async throws {
@@ -770,56 +739,38 @@ struct ReaderTrackerTests {
         #expect(try await provider.duration(for: "700001") == 180)
     }
 
-    @Test func audiobookSearchUsesTheOpenLibraryLibriVoxShortcut() async throws {
+    @Test func audiobookSearchDoesNotAddOpenLibraryLibriVoxShortcutWithoutITunesResult() async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [MockAudiobookShortcutURLProtocol.self]
         let session = URLSession(configuration: configuration)
         let provider = AudiobookSearchProvider(
             books: OpenLibrarySearchProvider(session: session),
             libriVox: LibriVoxDurationProvider(session: session),
-            internetArchive: InternetArchiveAudiobookSearchProvider(session: session)
+            iTunes: ITunesAudiobookSearchProvider(session: session)
         )
 
         let titles = try await provider.search(query: "LibriVox Shortcut Sample")
 
-        let audiobook = try #require(titles.first { $0.format == .audio })
-        #expect(audiobook.id == TitleID(source: .libriVox, value: "sample_librivox_audio"))
-        #expect(audiobook.isPlayableAudiobook)
+        #expect(titles.filter { $0.format == .audio }.isEmpty)
     }
 
-    @Test func audiobookSearchFindsInternetArchiveFullAudio() async throws {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.protocolClasses = [MockInternetArchiveSearchURLProtocol.self]
-        let session = URLSession(configuration: configuration)
-        let provider = AudiobookSearchProvider(
-            books: OpenLibrarySearchProvider(session: session),
-            libriVox: LibriVoxDurationProvider(session: session),
-            internetArchive: InternetArchiveAudiobookSearchProvider(session: session)
-        )
-
-        let titles = try await provider.search(query: "Archive Search Sample")
-
-        let audiobook = try #require(titles.first { $0.format == .audio })
-        #expect(audiobook.id == TitleID(source: .libriVox, value: "archive_librivox_sample"))
-        #expect(audiobook.year == 2021)
-        #expect(audiobook.total == 7_200)
-    }
-
-    @Test func audiobookSearchFindsLibriVoxFullAudio() async throws {
+    @Test func audiobookSearchEnrichesITunesWithLibriVoxMetadata() async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [MockLibriVoxSearchURLProtocol.self]
         let session = URLSession(configuration: configuration)
         let provider = AudiobookSearchProvider(
             books: OpenLibrarySearchProvider(session: session),
             libriVox: LibriVoxDurationProvider(session: session),
-            internetArchive: InternetArchiveAudiobookSearchProvider(session: session)
+            iTunes: ITunesAudiobookSearchProvider(session: session)
         )
 
         let titles = try await provider.search(query: "Letters of Two Brides")
         let audiobooks = titles.filter { $0.format == .audio }
 
         #expect(audiobooks.count == 1)
-        #expect(audiobooks.first?.id == TitleID(source: .libriVox, value: "letters_brides_0709_librivox"))
+        #expect(audiobooks.first?.id == TitleID(source: .iTunes, value: "700004"))
+        #expect(audiobooks.first?.author == "Honoré de Balzac")
+        #expect(audiobooks.first?.audioPreviewURL == URL(string: "https://audio.example.com/preview.m4a"))
         #expect(audiobooks.first?.total == 32_960)
     }
 

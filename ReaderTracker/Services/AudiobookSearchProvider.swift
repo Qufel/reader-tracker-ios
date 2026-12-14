@@ -2,6 +2,7 @@ import Foundation
 #if canImport(FoundationXML)
 import FoundationXML
 #endif
+import OSLog
 
 public struct InternetArchiveAudiobook: Equatable, Sendable {
     public let identifier: String
@@ -357,10 +358,9 @@ public struct LibriVoxDurationProvider {
 
     public func search(query: String) async throws -> [LibriVoxAudiobook] {
         let records = try await fetchRecords(query: query)
-        return records.compactMap { record in
-            guard let identifier = record.archiveIdentifier else { return nil }
-            return LibriVoxAudiobook(
-                identifier: identifier,
+        return records.map { record in
+            LibriVoxAudiobook(
+                identifier: record.archiveIdentifier,
                 title: record.title,
                 author: record.displayAuthor,
                 duration: record.durationSeconds ?? 0
@@ -475,12 +475,12 @@ public struct LibriVoxDurationProvider {
 }
 
 public struct LibriVoxAudiobook: Equatable, Sendable {
-    public let identifier: String
+    public let identifier: String?
     public let title: String
     public let author: String
     public let duration: Int
 
-    public init(identifier: String, title: String, author: String, duration: Int) {
+    public init(identifier: String?, title: String, author: String, duration: Int) {
         self.identifier = identifier
         self.title = title
         self.author = author
@@ -489,146 +489,94 @@ public struct LibriVoxAudiobook: Equatable, Sendable {
 }
 
 public struct AudiobookSearchProvider: TitleSearchProvider {
-    public enum ProviderError: LocalizedError {
-        case catalogsUnavailable(libriVox: String, internetArchive: String)
-
-        public var errorDescription: String? {
-            switch self {
-            case let .catalogsUnavailable(libriVox, internetArchive):
-                "Could not search either full-audiobook catalog. LibriVox: \(libriVox) Internet Archive: \(internetArchive)"
-            }
-        }
-    }
-
     private let books: OpenLibrarySearchProvider
     private let libriVox: LibriVoxDurationProvider
-    private let internetArchive: InternetArchiveAudiobookSearchProvider
+    private let iTunes: ITunesAudiobookSearchProvider
+
+    private static let logger = Logger(
+        subsystem: Bundle.main.bundleIdentifier ?? "ReaderTracker",
+        category: "AudiobookSearch"
+    )
 
     public init(
         books: OpenLibrarySearchProvider = OpenLibrarySearchProvider(),
         libriVox: LibriVoxDurationProvider = LibriVoxDurationProvider(),
-        internetArchive: InternetArchiveAudiobookSearchProvider = InternetArchiveAudiobookSearchProvider()
+        iTunes: ITunesAudiobookSearchProvider = ITunesAudiobookSearchProvider()
     ) {
         self.books = books
         self.libriVox = libriVox
-        self.internetArchive = internetArchive
+        self.iTunes = iTunes
     }
 
     public func search(query: String) async throws -> [Title] {
         let bookTitles = try await books.search(query: query)
-        guard !bookTitles.isEmpty else { return [] }
-
-        var fullAudioTitles = bookTitles.compactMap(Self.openLibraryAudiobook(for:))
-        var fullAudioIDs = Set(fullAudioTitles.map(\.id))
-
-        let booksWithoutKnownFullAudio = bookTitles.filter { book in
-            !fullAudioTitles.contains { Self.matches($0, book: book) }
+        let iTunesResults = try await iTunes.search(query: query)
+        let needsEnrichment = iTunesResults.contains {
+            $0.duration <= 0 || Self.isMissingAuthor($0.author)
         }
-        var libriVoxSearchError: Error?
-        if !booksWithoutKnownFullAudio.isEmpty {
+        var libriVoxResults: [LibriVoxAudiobook] = []
+        if needsEnrichment {
             do {
-                let libriVoxResults = try await libriVox.search(query: query)
-                for book in booksWithoutKnownFullAudio {
-                    guard let match = libriVoxResults.first(where: {
-                        Self.matches(book: book, candidateTitle: $0.title, candidateAuthor: $0.author)
-                    }) else { continue }
-                    let title = Self.libriVoxTitle(match, matching: book)
-                    if fullAudioIDs.insert(title.id).inserted {
-                        fullAudioTitles.append(title)
-                    }
-                }
+                libriVoxResults = try await libriVox.search(query: query)
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
-                libriVoxSearchError = error
+                Self.logger.error("LibriVox metadata lookup failed: \(error.localizedDescription, privacy: .private)")
             }
         }
-
-        let booksWithoutLibriVox = bookTitles.filter { book in
-            !fullAudioTitles.contains { Self.matches($0, book: book) }
+        let audioTitles = iTunesResults.map { audio in
+            Self.iTunesTitle(
+                audio,
+                enrichedBy: libriVoxResults.first(where: {
+                    Self.matches(audio: audio, candidateTitle: $0.title, candidateAuthor: $0.author)
+                })
+            )
         }
-        if !booksWithoutLibriVox.isEmpty {
-            let archiveResults: [InternetArchiveAudiobook]
-            do {
-                archiveResults = try await internetArchive.search(query: query)
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                if let libriVoxSearchError {
-                    throw ProviderError.catalogsUnavailable(
-                        libriVox: libriVoxSearchError.localizedDescription,
-                        internetArchive: error.localizedDescription
-                    )
-                }
-                archiveResults = []
-            }
-            for book in booksWithoutLibriVox {
-                guard let match = archiveResults.first(where: {
-                    Self.matches(book: book, candidateTitle: $0.title, candidateAuthor: $0.author)
-                }) else { continue }
-                let title = Self.archiveTitle(match, matching: book)
-                if fullAudioIDs.insert(title.id).inserted {
-                    fullAudioTitles.append(title)
-                }
-            }
-        }
-
-        return bookTitles + fullAudioTitles
+        return bookTitles + audioTitles
     }
 
-    private static func openLibraryAudiobook(for book: Title) -> Title? {
-        guard let identifier = book.internetArchiveIdentifiers?.first(where: {
-            $0.localizedCaseInsensitiveContains("librivox")
-        }) else { return nil }
-        return Title(
-            id: TitleID(source: .libriVox, value: identifier),
-            name: book.name,
-            author: book.author,
-            year: book.year,
-            format: .audio,
-            total: 0,
-            summary: book.summary,
-            rating: book.rating,
-            cover: book.cover
-        )
-    }
-
-    private static func archiveTitle(_ audio: InternetArchiveAudiobook, matching book: Title) -> Title {
+    private static func iTunesTitle(
+        _ audio: ITunesAudiobook,
+        enrichedBy libriVoxAudio: LibriVoxAudiobook?
+    ) -> Title {
         Title(
-            id: TitleID(source: .libriVox, value: audio.identifier),
-            name: book.name,
-            author: audio.author == "Unknown author" ? book.author : audio.author,
-            year: audio.year ?? book.year,
+            id: TitleID(source: .iTunes, value: String(audio.trackID)),
+            name: audio.title,
+            author: enrichedAuthor(audio.author, from: libriVoxAudio),
+            year: nil,
             format: .audio,
-            total: audio.duration,
-            summary: book.summary,
-            cover: book.cover
+            total: audio.duration > 0 ? audio.duration : (libriVoxAudio?.duration ?? 0),
+            cover: audio.artworkURL.map(Cover.url) ?? .color(hex: "#000000"),
+            audioPreviewURL: audio.previewURL
         )
     }
 
-    private static func libriVoxTitle(_ audio: LibriVoxAudiobook, matching book: Title) -> Title {
-        Title(
-            id: TitleID(source: .libriVox, value: audio.identifier),
-            name: book.name,
-            author: audio.author == "Unknown author" ? book.author : audio.author,
-            year: book.year,
-            format: .audio,
-            total: audio.duration,
-            summary: book.summary,
-            cover: book.cover
-        )
+    private static func enrichedAuthor(
+        _ author: String,
+        from libriVoxAudio: LibriVoxAudiobook?
+    ) -> String {
+        guard isMissingAuthor(author) else { return author }
+        guard let libriVoxAuthor = libriVoxAudio?.author,
+              !isMissingAuthor(libriVoxAuthor)
+        else { return "Unknown author" }
+        return libriVoxAuthor
     }
 
-    private static func matches(_ audio: Title, book: Title) -> Bool {
-        audio.format == .audio && normalized(audio.name) == normalized(book.name)
-    }
-
-    private static func matches(book: Title, candidateTitle: String, candidateAuthor: String) -> Bool {
-        guard normalized(book.name) == normalized(candidateTitle) else { return false }
-        guard book.author != "Unknown author", candidateAuthor != "Unknown author" else { return true }
-        let expected = Set(normalized(book.author).split(separator: " "))
+    private static func matches(
+        audio: ITunesAudiobook,
+        candidateTitle: String,
+        candidateAuthor: String
+    ) -> Bool {
+        guard normalized(audio.title) == normalized(candidateTitle) else { return false }
+        guard !isMissingAuthor(audio.author), !isMissingAuthor(candidateAuthor) else { return true }
+        let expected = Set(normalized(audio.author).split(separator: " "))
         let actual = Set(normalized(candidateAuthor).split(separator: " "))
         return expected.isEmpty || expected.isSubset(of: actual) || actual.isSubset(of: expected)
+    }
+
+    private static func isMissingAuthor(_ author: String) -> Bool {
+        author.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || author.localizedCaseInsensitiveCompare("Unknown author") == .orderedSame
     }
 
     private static func normalized(_ value: String) -> String {
