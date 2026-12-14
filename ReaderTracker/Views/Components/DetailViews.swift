@@ -169,13 +169,6 @@ struct TitleDetailView: View {
                     mediaActions
                     SessionList(title: title, vm: vm)
                     NotesEditor(title: title, vm: vm, entry: entry)
-                    if title.format == .audio {
-                        AudiobookDataDebugView(
-                            title: displayTitle,
-                            entry: entry,
-                            sessions: vm.library.sessions(for: title.id)
-                        )
-                    }
                 } else {
                     primaryAction(title.format == .print ? "Start Reading" : "Start Listening",
                                   icon: title.format == .print ? "book" : "headphones") {
@@ -189,14 +182,12 @@ struct TitleDetailView: View {
                     .tint(themeColor)
                     mediaActions
                     NotesEditor(title: title, vm: vm, entry: nil)
-                    if title.format == .audio {
-                        AudiobookDataDebugView(title: displayTitle, entry: nil, sessions: [])
-                    }
                 }
 
                 if title.isCustom {
                     Button("Delete Custom Entry", role: .destructive) { showingDeleteConfirmation = true }
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(maxWidth: .infinity)
+                        .buttonStyle(.bordered)
                         .confirmationDialog("Delete Custom Entry?", isPresented: $showingDeleteConfirmation) {
                             Button("Delete", role: .destructive) {
                                 vm.deleteCustomEntry(title.id)
@@ -322,7 +313,7 @@ struct TitleDetailView: View {
 
     @ViewBuilder
     private var mediaActions: some View {
-        HStack(spacing: 8) {
+        VStack(spacing: 8) {
             if title.format == .print {
                 Button {
                     showingReadingSample = true
@@ -489,105 +480,6 @@ struct NotesEditor: View {
                     vm.updateNotes(title.id, notes: newValue)
                 }
         }
-    }
-}
-
-private struct AudiobookDataDebugView: View {
-    let title: Title
-    let entry: LibraryEntry?
-    let sessions: [Session]
-    @State private var rawLibriVoxResponse = "Loading…"
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Audiobook Data (Temporary)")
-                .font(.title3.bold())
-
-            Group {
-                row("ID source", title.id.source.rawValue)
-                row("ID value", title.id.value)
-                row("Title", title.name)
-                row("Author", title.author)
-                row("Year", title.year.map(String.init) ?? "—")
-                row("Format", title.format.rawValue)
-                row("Duration (seconds)", String(title.total))
-                row("Duration (formatted)", title.total > 0 ? Self.durationText(title.total) : "Unavailable")
-                row("Summary", title.summary ?? "—")
-                row("Rating", title.rating.map(String.init(describing:)) ?? "—")
-                row("Cover", coverDescription)
-                row("Internet Archive IDs", title.internetArchiveIdentifiers?.joined(separator: ", ") ?? "—")
-                row("ISBN", title.isbn?.joined(separator: ", ") ?? "—")
-                row("Audio preview URL", title.audioPreviewURL?.absoluteString ?? "—")
-                row("LibriVox catalog ID", title.libriVoxCatalogID ?? "—")
-                row("Audio language", title.audioLanguage ?? "—")
-                row("Audio sections", title.audioSectionCount.map(String.init) ?? "—")
-                row("LibriVox catalog URL", title.audioCatalogURL?.absoluteString ?? "—")
-                row("LibriVox RSS URL", title.audioRSSURL?.absoluteString ?? "—")
-                row("LibriVox archive ZIP URL", title.audioArchiveZipURL?.absoluteString ?? "—")
-                if let apiURL = LibriVoxDurationProvider.catalogURL(for: title.name) {
-                    row("LibriVox API call", apiURL.absoluteString)
-                    Link("Open LibriVox API call", destination: apiURL)
-                        .font(.caption)
-                }
-                row("Raw LibriVox API result", rawLibriVoxResponse)
-                row("Playable", title.isPlayableAudiobook ? "Yes" : "No")
-                row("Custom entry", title.isCustom ? "Yes" : "No")
-                row("Library status", entry?.status.rawValue ?? "Not in library")
-                row("Started at", entry?.startedAt?.formatted(date: .abbreviated, time: .shortened) ?? "—")
-                row("Finished at", entry?.finishedAt?.formatted(date: .abbreviated, time: .shortened) ?? "—")
-                row("Notes", entry.map { $0.notes.isEmpty ? "—" : $0.notes } ?? "—")
-                row("Logged listening time (seconds)", String(sessions.reduce(0) { $0 + $1.amount }))
-                row("Sessions", sessions.isEmpty ? "—" : sessions.map {
-                    "\($0.date.formatted(date: .abbreviated, time: .shortened)): \($0.amount) seconds"
-                }.joined(separator: "\n"))
-            }
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.white, in: RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color(.systemGray4), lineWidth: 0.5))
-        .task(id: title.name) {
-            await loadRawLibriVoxResponse()
-        }
-    }
-
-    @MainActor
-    private func loadRawLibriVoxResponse() async {
-        do {
-            rawLibriVoxResponse = try await LibriVoxDurationProvider()
-                .rawSearchResponse(query: title.name)
-        } catch is CancellationError {
-            return
-        } catch {
-            rawLibriVoxResponse = "Request failed: \(error.localizedDescription)"
-        }
-    }
-
-    private var coverDescription: String {
-        switch title.cover {
-        case .url(let url): "URL: \(url.absoluteString)"
-        case .asset(let name): "Asset: \(name)"
-        case .color(let hex): "Color: \(hex)"
-        }
-    }
-
-    private func row(_ label: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(label)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-            Text(value)
-                .font(.caption.monospaced())
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    private static func durationText(_ seconds: Int) -> String {
-        let hours = seconds / 3600
-        let minutes = seconds % 3600 / 60
-        let remainingSeconds = seconds % 60
-        return "\(hours)h \(minutes)m \(remainingSeconds)s"
     }
 }
 

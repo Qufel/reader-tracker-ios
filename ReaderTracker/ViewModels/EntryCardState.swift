@@ -39,7 +39,7 @@ extension EntryCardState {
             }
         } else if entry?.status == .inProgress, title.format == .audio {
             progress = nil
-            progressText = "\(Self.durationText(done)) listened · duration unavailable"
+            progressText = "\(Self.durationText(done)) listened"
         } else {
             progress = nil
             progressText = nil

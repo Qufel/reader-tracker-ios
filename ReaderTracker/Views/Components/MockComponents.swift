@@ -33,7 +33,7 @@ struct StatusBadge: View {
 
     private var statusPresentation: (String, Color) {
         switch status {
-        case .want: return (format == .print ? "Want to read" : "Want to listen", AppColors.secondary)
+        case .want: return ("Want", AppColors.secondary)
         case .inProgress: return (format == .print ? "Reading" : "Listening",
                                   format == .print ? AppColors.primary : AppColors.secondary)
         case .finished: return ("Finished", AppColors.primary)
