@@ -135,7 +135,7 @@ private final class MockAudiobookSearchURLProtocol: URLProtocol, @unchecked Send
                 """.utf8
             )
         case "librivox.org":
-            body = Data("<xml><books></books></xml>".utf8)
+            body = Data(#"{"books":[]}"#.utf8)
         default:
             body = Data()
         }
@@ -208,18 +208,7 @@ private final class MockLibriVoxSearchURLProtocol: URLProtocol, @unchecked Senda
             )
         case "librivox.org":
             body = Data(
-                """
-                <xml><books><book>
-                  <id>52</id>
-                  <title>Letters of Two Brides</title>
-                  <description>Letters &amp; correspondence&lt;br /&gt;Community readers</description>
-                  <totaltime>9:09:20</totaltime>
-                  <totaltimesecs>32960</totaltimesecs>
-                  <authors><author><first_name>Honoré de</first_name><last_name>Balzac</last_name></author></authors>
-                  <coverart_thumbnail>https://archive.org/download/covers/letters-thumb.jpg</coverart_thumbnail>
-                  <url_iarchive>https://archive.org/details/letters_brides_0709_librivox</url_iarchive>
-                </book></books></xml>
-                """.utf8
+                #"{"books":[{"id":"52","title":"Letters of Two Brides","description":"Letters & correspondence<br />Community readers","totaltime":"9:09:20","totaltimesecs":32960,"authors":[{"first_name":"Honoré de","last_name":"Balzac"}],"coverart_thumbnail":"https://archive.org/download/covers/letters-thumb.jpg","url_iarchive":"https://archive.org/details/letters_brides_0709_librivox"}]}"#.utf8
             )
         case "itunes.apple.com":
             body = Data(
@@ -361,27 +350,7 @@ private final class MockLibriVoxDurationURLProtocol: URLProtocol, @unchecked Sen
 
     override func startLoading() {
         let body = Data(
-            """
-            <?xml version="1.0" encoding="utf-8"?>
-            <xml><books>
-              <book>
-                <id>53</id>
-                <title>Letters of Two Brides</title>
-                <totaltime>1:00:00</totaltime>
-                <totaltimesecs>3600</totaltimesecs>
-                <url_iarchive>https://archive.org/details/letters_brides_other</url_iarchive>
-                <authors><author><first_name>Other</first_name><last_name>Author</last_name></author></authors>
-              </book>
-              <book>
-                <id>52</id>
-                <title>Letters of Two Brides</title>
-                <description>Letters &amp; correspondence</description>
-                <totaltime>9:09:19</totaltime>
-                <totaltimesecs>32960</totaltimesecs>
-                <authors><author><first_name>Honoré de</first_name><last_name>Balzac</last_name></author></authors>
-              </book>
-            </books></xml>
-            """.utf8
+            #"{"books":[{"id":"53","title":"Letters of Two Brides","totaltime":"1:00:00","totaltimesecs":3600,"url_iarchive":"https://archive.org/details/letters_brides_other","authors":[{"first_name":"Other","last_name":"Author"}]},{"id":"52","title":"Letters of Two Brides","description":"Letters & correspondence","totaltime":"9:09:19","totaltimesecs":32960,"authors":[{"first_name":"Honoré de","last_name":"Balzac"}]}]}"#.utf8
         )
         guard let url = request.url,
               let response = HTTPURLResponse(url: url, statusCode: 200,
@@ -403,13 +372,7 @@ private final class MockLibriVoxFormattedDurationURLProtocol: URLProtocol, @unch
 
     override func startLoading() {
         let body = Data(
-            """
-            <xml><books><book>
-              <title>Formatted Runtime Sample</title>
-              <totaltime>2:03:04</totaltime>
-              <authors><author><first_name>Sample</first_name><last_name>Writer</last_name></author></authors>
-            </book></books></xml>
-            """.utf8
+            #"{"books":[{"title":"Formatted Runtime Sample","totaltime":"2:03:04","authors":[{"first_name":"Sample","last_name":"Writer"}]}]}"#.utf8
         )
         guard let url = request.url,
               let response = HTTPURLResponse(url: url, statusCode: 200,
@@ -883,7 +846,7 @@ struct ReaderTrackerTests {
         #expect(try await provider.duration(for: "librivox-test") == nil)
     }
 
-    @Test func libriVoxXMLProvidesDurationByMatchingTitleAndAuthor() async throws {
+    @Test func libriVoxJSONProvidesDurationByMatchingTitleAndAuthor() async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [MockLibriVoxDurationURLProtocol.self]
         let provider = LibriVoxDurationProvider(
@@ -907,13 +870,13 @@ struct ReaderTrackerTests {
         #expect(components.host == "librivox.org")
         #expect(components.path == "/api/feed/audiobooks/")
         #expect(queryItems.first(where: { $0.name == "title" })?.value == "Letters & Two Brides")
-        #expect(queryItems.first(where: { $0.name == "format" })?.value == "xml")
+        #expect(queryItems.first(where: { $0.name == "format" })?.value == "json")
         #expect(queryItems.first(where: { $0.name == "extended" })?.value == "1")
         #expect(queryItems.first(where: { $0.name == "coverart" })?.value == "1")
         #expect(queryItems.first(where: { $0.name == "limit" })?.value == "50")
     }
 
-    @Test func libriVoxXMLFallsBackToFormattedTotalTime() async throws {
+    @Test func libriVoxJSONFallsBackToFormattedTotalTime() async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [MockLibriVoxFormattedDurationURLProtocol.self]
         let provider = LibriVoxDurationProvider(

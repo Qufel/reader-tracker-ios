@@ -1,7 +1,4 @@
 import Foundation
-#if canImport(FoundationXML)
-import FoundationXML
-#endif
 import OSLog
 
 public struct InternetArchiveAudiobook: Equatable, Sendable {
@@ -372,7 +369,7 @@ public struct LibriVoxDurationProvider {
         }
         components.queryItems = [
             URLQueryItem(name: "title", value: query),
-            URLQueryItem(name: "format", value: "xml"),
+            URLQueryItem(name: "format", value: "json"),
             URLQueryItem(name: "extended", value: "1"),
             URLQueryItem(name: "coverart", value: "1"),
             URLQueryItem(
@@ -438,18 +435,6 @@ public struct LibriVoxDurationProvider {
     }
 
     private static func decodeRecords(from data: Data) throws -> [LibriVoxRecord] {
-        let firstContentByte = data.drop { byte in
-            byte == 0xEF || byte == 0xBB || byte == 0xBF || byte == 0x20
-                || byte == 0x09 || byte == 0x0A || byte == 0x0D
-        }.first
-        if firstContentByte == UInt8(ascii: "<") {
-            let parser = XMLParser(data: data)
-            let delegate = LibriVoxXMLParserDelegate()
-            parser.delegate = delegate
-            guard parser.parse() else { throw ProviderError.invalidResponse }
-            return delegate.books
-        }
-
         do {
             return try JSONDecoder().decode(LibriVoxResponse.self, from: data).books
         } catch is DecodingError {
@@ -910,116 +895,6 @@ private struct LibriVoxRecord: Decodable {
         }
         archiveURL = try container.decodeIfPresent(String.self, forKey: .archiveURL)
         coverArtThumbnail = try container.decodeIfPresent(String.self, forKey: .coverArtThumbnail)
-    }
-}
-
-private final class LibriVoxXMLParserDelegate: NSObject, XMLParserDelegate {
-    private(set) var books: [LibriVoxRecord] = []
-    private var currentBook: XMLBook?
-    private var currentAuthor: XMLAuthor?
-    private var elementStack: [String] = []
-    private var text = ""
-
-    func parser(
-        _ parser: XMLParser,
-        didStartElement elementName: String,
-        namespaceURI: String?,
-        qualifiedName qName: String?,
-        attributes attributeDict: [String: String] = [:]
-    ) {
-        let element = elementName.lowercased()
-        elementStack.append(element)
-        text = ""
-        if element == "book" {
-            currentBook = XMLBook()
-        } else if element == "author", currentBook != nil {
-            currentAuthor = XMLAuthor()
-        }
-    }
-
-    func parser(_ parser: XMLParser, foundCharacters string: String) {
-        text.append(string)
-    }
-
-    func parser(_ parser: XMLParser, foundCDATA CDATABlock: Data) {
-        if let string = String(data: CDATABlock, encoding: .utf8) {
-            text.append(string)
-        }
-    }
-
-    func parser(
-        _ parser: XMLParser,
-        didEndElement elementName: String,
-        namespaceURI: String?,
-        qualifiedName qName: String?
-    ) {
-        let element = elementName.lowercased()
-        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let currentAuthor {
-            switch element {
-            case "first_name": self.currentAuthor?.firstName = value
-            case "last_name": self.currentAuthor?.lastName = value
-            default: break
-            }
-            if element == "author" {
-                self.currentBook?.authors.append(currentAuthor)
-                self.currentAuthor = nil
-            }
-        } else if currentBook != nil {
-            switch element {
-            case "id": currentBook?.id = value
-            case "title": currentBook?.title = value
-            case "description": currentBook?.description = value
-            case "totaltimesecs":
-                if let seconds = Int(value) {
-                    currentBook?.totalTimeSeconds = seconds
-                } else if let seconds = Double(value) {
-                    currentBook?.totalTimeSeconds = Int(seconds.rounded())
-                }
-            case "totaltime": currentBook?.totalTime = value
-            case "url_iarchive": currentBook?.archiveURL = value
-            case "coverart_thumbnail": currentBook?.coverArtThumbnail = value
-            default: break
-            }
-            if element == "book", let currentBook {
-                books.append(currentBook.record)
-                self.currentBook = nil
-            }
-        }
-        if !elementStack.isEmpty { elementStack.removeLast() }
-        text = ""
-    }
-
-    private struct XMLBook {
-        var id = ""
-        var title = ""
-        var description: String?
-        var totalTimeSeconds: Int?
-        var totalTime: String?
-        var archiveURL: String?
-        var coverArtThumbnail: String?
-        var authors: [XMLAuthor] = []
-
-        var record: LibriVoxRecord {
-            LibriVoxRecord(
-                title: title,
-                description: description,
-                totalTimeSeconds: totalTimeSeconds,
-                totalTime: totalTime,
-                authors: authors.map(\.record),
-                archiveURL: archiveURL,
-                coverArtThumbnail: coverArtThumbnail
-            )
-        }
-    }
-
-    private struct XMLAuthor {
-        var firstName: String?
-        var lastName: String?
-
-        var record: LibriVoxAuthor {
-            LibriVoxAuthor(firstName: firstName, lastName: lastName)
-        }
     }
 }
 
