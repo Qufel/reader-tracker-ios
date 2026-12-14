@@ -576,7 +576,7 @@ public struct AudiobookSearchProvider: TitleSearchProvider {
     ) -> Title {
         let archiveIdentifiers = libriVoxAudio?.identifier.map { [$0] }
             ?? matchingBook?.internetArchiveIdentifiers
-        Title(
+        return Title(
             id: TitleID(source: .iTunes, value: String(audio.trackID)),
             name: audio.title,
             author: enrichedAuthor(audio.author, libriVox: libriVoxAudio?.author, book: matchingBook?.author),
