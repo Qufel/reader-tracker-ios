@@ -208,7 +208,7 @@ private final class MockLibriVoxSearchURLProtocol: URLProtocol, @unchecked Senda
             )
         case "librivox.org":
             body = Data(
-                #"{"books":[{"id":"52","title":"Letters of Two Brides","description":"Letters & correspondence<br />Community readers","totaltime":"9:09:20","totaltimesecs":32960,"authors":[{"first_name":"Honoré de","last_name":"Balzac"}],"coverart_thumbnail":"https://archive.org/download/covers/letters-thumb.jpg","url_iarchive":"https://archive.org/details/letters_brides_0709_librivox"}]}"#.utf8
+                #"{"books":[{"id":"52","title":"Letters of Two Brides","description":"Letters &amp; correspondence&lt;br /&gt;Community readers","language":"English","copyright_year":"1907","num_sections":"57","totaltime":"9:09:20","totaltimesecs":32960,"authors":[{"first_name":"Honoré de","last_name":"Balzac"}],"coverart_jpg":"https://archive.org/download/covers/letters-full.jpg","coverart_thumbnail":"https://archive.org/download/covers/letters-thumb.jpg","url_iarchive":"https://www.archive.org/details/letters_brides_0709_librivox","url_librivox":"https://librivox.org/letters-of-two-brides/","url_rss":"https://librivox.org/rss/52","url_zip_file":"https://archive.org/download/letters.zip"}]}"#.utf8
             )
         case "itunes.apple.com":
             body = Data(
@@ -266,7 +266,7 @@ private final class MockLibriVoxNoMatchURLProtocol: URLProtocol, @unchecked Send
                   "trackId":700005,
                   "trackName":"LibriVox No Match Sample",
                   "artistName":"Sample Writer",
-                  "previewUrl":"https://audio.example.com/preview.m4a",
+                  "artworkUrl100":"https://example.com/no-preview-cover.jpg",
                   "trackTimeMillis":0
                 }]}
                 """.utf8
@@ -726,7 +726,7 @@ struct ReaderTrackerTests {
         #expect(titles.first?.cover == .url(URL(string: "https://covers.openlibrary.org/b/id/123-L.jpg")!))
     }
 
-    @Test func audiobookSearchUsesITunesAsThePrimaryAudioSource() async throws {
+    @Test func audiobookSearchUsesITunesWhenLibriVoxHasNoMatch() async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [MockAudiobookSearchURLProtocol.self]
         let session = URLSession(configuration: configuration)
@@ -770,7 +770,7 @@ struct ReaderTrackerTests {
         #expect(titles.filter { $0.format == .audio }.isEmpty)
     }
 
-    @Test func audiobookSearchEnrichesITunesWithLibriVoxMetadata() async throws {
+    @Test func audiobookSearchUsesLibriVoxMetadataAndFillsMissingFieldsFromITunes() async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [MockLibriVoxSearchURLProtocol.self]
         let session = URLSession(configuration: configuration)
@@ -784,13 +784,21 @@ struct ReaderTrackerTests {
         let audiobooks = titles.filter { $0.format == .audio }
 
         #expect(audiobooks.count == 1)
-        #expect(audiobooks.first?.id == TitleID(source: .iTunes, value: "700004"))
+        #expect(audiobooks.first?.id == TitleID(source: .libriVox, value: "letters_brides_0709_librivox"))
         #expect(audiobooks.first?.author == "Honoré de Balzac")
         #expect(audiobooks.first?.audioPreviewURL == URL(string: "https://audio.example.com/preview.m4a"))
         #expect(audiobooks.first?.total == 32_960)
         #expect(audiobooks.first?.summary == "Letters & correspondence\nCommunity readers")
+        #expect(audiobooks.first?.year == 1907)
         #expect(audiobooks.first?.cover == .url(URL(string: "https://archive.org/download/covers/letters-thumb.jpg")!))
         #expect(audiobooks.first?.internetArchiveIdentifiers == ["letters_brides_0709_librivox"])
+        #expect(audiobooks.first?.libriVoxCatalogID == "52")
+        #expect(audiobooks.first?.audioLanguage == "English")
+        #expect(audiobooks.first?.audioSectionCount == 57)
+        #expect(audiobooks.first?.audioCatalogURL == URL(string: "https://librivox.org/letters-of-two-brides/"))
+        #expect(audiobooks.first?.audioRSSURL == URL(string: "https://librivox.org/rss/52"))
+        #expect(audiobooks.first?.audioArchiveZipURL == URL(string: "https://archive.org/download/letters.zip"))
+        #expect(audiobooks.first?.isPlayableAudiobook == true)
     }
 
     @Test func audiobookSearchKeepsITunesResultWhenLibriVoxReturnsNoMatches() async throws {
@@ -808,7 +816,9 @@ struct ReaderTrackerTests {
 
         #expect(audiobook.id == TitleID(source: .iTunes, value: "700005"))
         #expect(audiobook.total == 0)
-        #expect(audiobook.isPlayableAudiobook)
+        #expect(audiobook.audioPreviewURL == nil)
+        #expect(audiobook.cover == .url(URL(string: "https://example.com/no-preview-cover.jpg")!))
+        #expect(!audiobook.isPlayableAudiobook)
     }
 
     @Test func internetArchivePlaybackFindsOrderedFullAudiobookChapters() async throws {
@@ -874,6 +884,7 @@ struct ReaderTrackerTests {
         #expect(queryItems.first(where: { $0.name == "extended" })?.value == "1")
         #expect(queryItems.first(where: { $0.name == "coverart" })?.value == "1")
         #expect(queryItems.first(where: { $0.name == "limit" })?.value == "50")
+        #expect(queryItems.first(where: { $0.name == "fields" }) == nil)
     }
 
     @Test func libriVoxRawSearchResponseReturnsUnmodifiedJSONBody() async throws {

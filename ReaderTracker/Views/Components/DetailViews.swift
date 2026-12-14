@@ -518,6 +518,12 @@ private struct AudiobookDataDebugView: View {
                 row("Internet Archive IDs", title.internetArchiveIdentifiers?.joined(separator: ", ") ?? "—")
                 row("ISBN", title.isbn?.joined(separator: ", ") ?? "—")
                 row("Audio preview URL", title.audioPreviewURL?.absoluteString ?? "—")
+                row("LibriVox catalog ID", title.libriVoxCatalogID ?? "—")
+                row("Audio language", title.audioLanguage ?? "—")
+                row("Audio sections", title.audioSectionCount.map(String.init) ?? "—")
+                row("LibriVox catalog URL", title.audioCatalogURL?.absoluteString ?? "—")
+                row("LibriVox RSS URL", title.audioRSSURL?.absoluteString ?? "—")
+                row("LibriVox archive ZIP URL", title.audioArchiveZipURL?.absoluteString ?? "—")
                 if let apiURL = LibriVoxDurationProvider.catalogURL(for: title.name) {
                     row("LibriVox API call", apiURL.absoluteString)
                     Link("Open LibriVox API call", destination: apiURL)
