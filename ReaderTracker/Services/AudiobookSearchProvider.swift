@@ -373,7 +373,9 @@ public struct LibriVoxDurationProvider {
                 identifier: record.archiveIdentifier,
                 title: record.title,
                 author: record.displayAuthor,
-                duration: record.durationSeconds ?? 0
+                duration: record.durationSeconds ?? 0,
+                summary: record.plainTextDescription,
+                coverURL: record.coverURL
             )
         }
     }
@@ -398,7 +400,11 @@ public struct LibriVoxDurationProvider {
             URLQueryItem(name: "title", value: query),
             URLQueryItem(name: "format", value: "xml"),
             URLQueryItem(name: "extended", value: "1"),
-            URLQueryItem(name: "fields", value: "id,title,totaltime,totaltimesecs,authors,url_iarchive"),
+            URLQueryItem(name: "coverart", value: "1"),
+            URLQueryItem(
+                name: "fields",
+                value: "id,title,description,totaltime,totaltimesecs,authors,url_iarchive,coverart_thumbnail"
+            ),
             URLQueryItem(name: "limit", value: "50")
         ]
         guard let url = components.url else {
@@ -416,6 +422,8 @@ public struct LibriVoxDurationProvider {
             )
         } catch let AudiobookAPIRequestError.requestFailed(reason) {
             throw ProviderError.requestFailed(reason)
+        } catch let AudiobookAPIRequestError.httpStatus(404, _) {
+            return []
         } catch let AudiobookAPIRequestError.httpStatus(statusCode, url) {
             throw ProviderError.requestFailed("The service returned HTTP \(statusCode) at \(url.host ?? "unknown host")\(url.path).")
         } catch AudiobookAPIRequestError.invalidResponse {
@@ -493,12 +501,23 @@ public struct LibriVoxAudiobook: Equatable, Sendable {
     public let title: String
     public let author: String
     public let duration: Int
+    public let summary: String?
+    public let coverURL: URL?
 
-    public init(identifier: String?, title: String, author: String, duration: Int) {
+    public init(
+        identifier: String?,
+        title: String,
+        author: String,
+        duration: Int,
+        summary: String? = nil,
+        coverURL: URL? = nil
+    ) {
         self.identifier = identifier
         self.title = title
         self.author = author
         self.duration = duration
+        self.summary = summary
+        self.coverURL = coverURL
     }
 }
 
@@ -525,11 +544,8 @@ public struct AudiobookSearchProvider: TitleSearchProvider {
     public func search(query: String) async throws -> [Title] {
         let bookTitles = try await books.search(query: query)
         let iTunesResults = try await iTunes.search(query: query)
-        let needsEnrichment = iTunesResults.contains {
-            $0.duration <= 0 || Self.isMissingAuthor($0.author)
-        }
         var libriVoxResults: [LibriVoxAudiobook] = []
-        if needsEnrichment {
+        if !iTunesResults.isEmpty {
             do {
                 libriVoxResults = try await libriVox.search(query: query)
             } catch is CancellationError {
@@ -539,8 +555,12 @@ public struct AudiobookSearchProvider: TitleSearchProvider {
             }
         }
         let audioTitles = iTunesResults.map { audio in
-            Self.iTunesTitle(
+            let matchingBook = bookTitles.first {
+                Self.matches(book: $0, audio: audio)
+            }
+            return Self.iTunesTitle(
                 audio,
+                matchingBook: matchingBook,
                 enrichedBy: libriVoxResults.first(where: {
                     Self.matches(audio: audio, candidateTitle: $0.title, candidateAuthor: $0.author)
                 })
@@ -551,29 +571,42 @@ public struct AudiobookSearchProvider: TitleSearchProvider {
 
     private static func iTunesTitle(
         _ audio: ITunesAudiobook,
+        matchingBook: Title?,
         enrichedBy libriVoxAudio: LibriVoxAudiobook?
     ) -> Title {
+        let archiveIdentifiers = libriVoxAudio?.identifier.map { [$0] }
+            ?? matchingBook?.internetArchiveIdentifiers
         Title(
             id: TitleID(source: .iTunes, value: String(audio.trackID)),
             name: audio.title,
-            author: enrichedAuthor(audio.author, from: libriVoxAudio),
-            year: nil,
+            author: enrichedAuthor(audio.author, libriVox: libriVoxAudio?.author, book: matchingBook?.author),
+            year: matchingBook?.year,
             format: .audio,
             total: audio.duration > 0 ? audio.duration : (libriVoxAudio?.duration ?? 0),
-            cover: audio.artworkURL.map(Cover.url) ?? .color(hex: "#000000"),
+            summary: matchingBook?.summary ?? libriVoxAudio?.summary,
+            cover: audio.artworkURL.map(Cover.url)
+                ?? libriVoxAudio?.coverURL.map(Cover.url)
+                ?? matchingBook?.cover
+                ?? .color(hex: "#000000"),
+            internetArchiveIdentifiers: archiveIdentifiers,
             audioPreviewURL: audio.previewURL
         )
     }
 
     private static func enrichedAuthor(
         _ author: String,
-        from libriVoxAudio: LibriVoxAudiobook?
+        libriVox: String?,
+        book: String?
     ) -> String {
         guard isMissingAuthor(author) else { return author }
-        guard let libriVoxAuthor = libriVoxAudio?.author,
-              !isMissingAuthor(libriVoxAuthor)
-        else { return "Unknown author" }
-        return libriVoxAuthor
+        if let libriVox, !isMissingAuthor(libriVox) { return libriVox }
+        if let book, !isMissingAuthor(book) { return book }
+        return "Unknown author"
+    }
+
+    private static func matches(book: Title, audio: ITunesAudiobook) -> Bool {
+        normalized(book.name) == normalized(audio.title)
+            && authorsMatch(book.author, audio.author)
     }
 
     private static func matches(
@@ -582,8 +615,12 @@ public struct AudiobookSearchProvider: TitleSearchProvider {
         candidateAuthor: String
     ) -> Bool {
         guard normalized(audio.title) == normalized(candidateTitle) else { return false }
-        guard !isMissingAuthor(audio.author), !isMissingAuthor(candidateAuthor) else { return true }
-        let expected = Set(normalized(audio.author).split(separator: " "))
+        return authorsMatch(audio.author, candidateAuthor)
+    }
+
+    private static func authorsMatch(_ expectedAuthor: String, _ candidateAuthor: String) -> Bool {
+        guard !isMissingAuthor(expectedAuthor), !isMissingAuthor(candidateAuthor) else { return true }
+        let expected = Set(normalized(expectedAuthor).split(separator: " "))
         let actual = Set(normalized(candidateAuthor).split(separator: " "))
         return expected.isEmpty || expected.isSubset(of: actual) || actual.isSubset(of: expected)
     }
@@ -741,10 +778,40 @@ private struct LibriVoxResponse: Decodable {
 
 private struct LibriVoxRecord: Decodable {
     let title: String
+    let description: String?
     let totalTimeSeconds: Int?
     let totalTime: String?
     let authors: [LibriVoxAuthor]?
     let archiveURL: String?
+    let coverArtThumbnail: String?
+
+    var plainTextDescription: String? {
+        guard let description else { return nil }
+        let lineBreaks = description.replacingOccurrences(
+            of: #"(?i)<br\s*/?>"#,
+            with: "\n",
+            options: .regularExpression
+        )
+        let text = lineBreaks.replacingOccurrences(
+            of: #"<[^>]+>"#,
+            with: "",
+            options: .regularExpression
+        )
+        let normalized = text
+            .replacingOccurrences(of: "&nbsp;", with: " ")
+            .replacingOccurrences(of: "&#39;", with: "'")
+            .replacingOccurrences(of: "&quot;", with: "\"")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return normalized.isEmpty ? nil : normalized
+    }
+
+    var coverURL: URL? {
+        guard let coverArtThumbnail,
+              let url = URL(string: coverArtThumbnail),
+              url.scheme == "https"
+        else { return nil }
+        return url
+    }
 
     var durationSeconds: Int? {
         if let totalTimeSeconds, totalTimeSeconds > 0 {
@@ -782,29 +849,36 @@ private struct LibriVoxRecord: Decodable {
 
     enum CodingKeys: String, CodingKey {
         case title
+        case description
         case totalTimeSeconds = "totaltimesecs"
         case totalTime = "totaltime"
         case authors
         case archiveURL = "url_iarchive"
+        case coverArtThumbnail = "coverart_thumbnail"
     }
 
     init(
         title: String,
+        description: String?,
         totalTimeSeconds: Int?,
         totalTime: String?,
         authors: [LibriVoxAuthor]?,
-        archiveURL: String?
+        archiveURL: String?,
+        coverArtThumbnail: String?
     ) {
         self.title = title
+        self.description = description
         self.totalTimeSeconds = totalTimeSeconds
         self.totalTime = totalTime
         self.authors = authors
         self.archiveURL = archiveURL
+        self.coverArtThumbnail = coverArtThumbnail
     }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         title = try container.decode(String.self, forKey: .title)
+        description = try container.decodeIfPresent(String.self, forKey: .description)
         if let seconds = try? container.decode(Int.self, forKey: .totalTimeSeconds) {
             totalTimeSeconds = seconds
         } else if let seconds = try? container.decode(String.self, forKey: .totalTimeSeconds) {
@@ -831,6 +905,7 @@ private struct LibriVoxRecord: Decodable {
             authors = nil
         }
         archiveURL = try container.decodeIfPresent(String.self, forKey: .archiveURL)
+        coverArtThumbnail = try container.decodeIfPresent(String.self, forKey: .coverArtThumbnail)
     }
 }
 
@@ -890,6 +965,7 @@ private final class LibriVoxXMLParserDelegate: NSObject, XMLParserDelegate {
             switch element {
             case "id": currentBook?.id = value
             case "title": currentBook?.title = value
+            case "description": currentBook?.description = value
             case "totaltimesecs":
                 if let seconds = Int(value) {
                     currentBook?.totalTimeSeconds = seconds
@@ -898,6 +974,7 @@ private final class LibriVoxXMLParserDelegate: NSObject, XMLParserDelegate {
                 }
             case "totaltime": currentBook?.totalTime = value
             case "url_iarchive": currentBook?.archiveURL = value
+            case "coverart_thumbnail": currentBook?.coverArtThumbnail = value
             default: break
             }
             if element == "book", let currentBook {
@@ -912,18 +989,22 @@ private final class LibriVoxXMLParserDelegate: NSObject, XMLParserDelegate {
     private struct XMLBook {
         var id = ""
         var title = ""
+        var description: String?
         var totalTimeSeconds: Int?
         var totalTime: String?
         var archiveURL: String?
+        var coverArtThumbnail: String?
         var authors: [XMLAuthor] = []
 
         var record: LibriVoxRecord {
             LibriVoxRecord(
                 title: title,
+                description: description,
                 totalTimeSeconds: totalTimeSeconds,
                 totalTime: totalTime,
                 authors: authors.map(\.record),
-                archiveURL: archiveURL
+                archiveURL: archiveURL,
+                coverArtThumbnail: coverArtThumbnail
             )
         }
     }
