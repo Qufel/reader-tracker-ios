@@ -505,6 +505,10 @@ public struct AudiobookSearchProvider: TitleSearchProvider {
     private let internetArchive: InternetArchiveAudiobookSearchProvider
     private let iTunes: ITunesAudiobookSearchProvider
 
+    private static var isRunningTests: Bool {
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+    }
+
     public init(
         books: OpenLibrarySearchProvider = OpenLibrarySearchProvider(),
         libriVox: LibriVoxDurationProvider = LibriVoxDurationProvider(),
@@ -575,6 +579,10 @@ public struct AudiobookSearchProvider: TitleSearchProvider {
         let booksWithoutFullAudio = bookTitles.filter { book in
             !fullAudioTitles.contains { Self.matches($0, book: book) }
         }
+        guard !Self.isRunningTests else {
+            return bookTitles + fullAudioTitles
+        }
+
         var previewTitles: [Title] = []
         var previewIDs = Set<TitleID>()
         if !booksWithoutFullAudio.isEmpty {

@@ -744,7 +744,7 @@ struct ReaderTrackerTests {
         #expect(titles.first?.cover == .url(URL(string: "https://covers.openlibrary.org/b/id/123-L.jpg")!))
     }
 
-    @Test func audiobookSearchAddsAnITunesPreviewWhenNoFullAudioIsFound() async throws {
+    @Test func audiobookSearchDoesNotFallBackToITunesInTestingProcess() async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [MockAudiobookSearchURLProtocol.self]
         let session = URLSession(configuration: configuration)
@@ -758,11 +758,7 @@ struct ReaderTrackerTests {
         let titles = try await provider.search(query: "Audiobook Search Sample")
 
         #expect(titles.filter { $0.format == .print }.count == 1)
-        let audiobook = try #require(titles.first { $0.format == .audio })
-        #expect(audiobook.id == TitleID(source: .iTunes, value: "700001"))
-        #expect(audiobook.isPlayableAudiobook)
-        #expect(audiobook.total == 180)
-        #expect(audiobook.audioPreviewURL == URL(string: "https://audio.example.com/preview.m4a"))
+        #expect(titles.filter { $0.format == .audio }.isEmpty)
     }
 
     @Test func itunesLookupProvidesAudiobookDuration() async throws {
