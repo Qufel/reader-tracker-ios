@@ -424,9 +424,9 @@ public struct LibriVoxDurationProvider {
                 year: record.copyrightYear,
                 language: record.language,
                 sectionCount: record.sectionCount,
-                catalogURL: record.catalogPageURL,
-                rssURL: record.rssURL,
-                archiveZipURL: record.archiveZipURL
+                catalogURL: record.catalogPage,
+                rssURL: record.rssFeed,
+                archiveZipURL: record.archiveZip
             )
         }
     }
@@ -933,6 +933,18 @@ private struct LibriVoxRecord: Decodable {
 
     var coverURL: URL? {
         Self.httpsURL(coverArtThumbnail) ?? Self.httpsURL(coverArt)
+    }
+
+    var catalogPage: URL? {
+        Self.httpsURL(catalogPageURL)
+    }
+
+    var rssFeed: URL? {
+        Self.httpsURL(rssURL)
+    }
+
+    var archiveZip: URL? {
+        Self.httpsURL(archiveZipURL)
     }
 
     var durationSeconds: Int? {
