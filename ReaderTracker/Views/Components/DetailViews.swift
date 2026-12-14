@@ -221,7 +221,7 @@ struct TitleDetailView: View {
             AudioSampleView(title: title)
         }
         .sheet(isPresented: $showingTrailer) {
-            TrailerView(title: title, library: vm)
+            TrailerView(title: title)
         }
         .sheet(isPresented: $showingLogSession) {
             LogSessionView(title: displayTitle, vm: vm)
@@ -842,7 +842,7 @@ struct ReadingSampleView: View {
         lookup = nil
         errorMessage = nil
         do {
-            lookup = try await ProjectGutenbergReadingSampleProvider().lookup(for: title)
+            lookup = try await GutendexReadingSampleProvider().lookup(for: title)
         } catch is CancellationError {
             return
         } catch {
@@ -950,276 +950,22 @@ struct AudioSampleView: View {
 
 struct TrailerView: View {
     let title: Title
-    let library: LibraryViewModel
     @Environment(\.dismiss) private var dismiss
-    @AppStorage(TMDBTrailerProvider.apiKeyDefaultsKey) private var apiKey = ""
-    @State private var searchQuery: String
-    @State private var movies: [TMDBMovie] = []
-    @State private var selectedMovieID: Int?
-    @State private var selectedMovie: TMDBMovie?
-    @State private var selectedTrailerKey: String?
-    @State private var playerInstanceID = UUID()
-    @State private var isLoading = false
-    @State private var errorMessage: String?
-
-    init(title: Title, library: LibraryViewModel) {
-        self.title = title
-        self.library = library
-        _searchQuery = State(initialValue: title.name)
-        _selectedMovieID = State(initialValue: library.library.adaptationMovieID(for: title.id))
-    }
 
     var body: some View {
         NavigationStack {
-            Group {
-                if apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    ContentUnavailableView(
-                        "TMDB API Key Required",
-                        systemImage: "key",
-                        description: Text("Add your key in Settings to find adaptations and trailers.")
-                    )
-                } else if selectedMovieID != nil {
-                    selectedAdaptation
-                } else {
-                    movieSearch
+            ZStack {
+                RoundedRectangle(cornerRadius: 16).fill(.black.opacity(0.9))
+                VStack(spacing: 16) {
+                    Image(systemName: "play.circle.fill").font(.system(size: 64)).foregroundStyle(.white)
+                    Text(title.name).font(.headline).foregroundStyle(.white)
+                    Text("Official audiobook trailer") .foregroundStyle(.white.opacity(0.75))
                 }
             }
-            .navigationTitle("Adaptations")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
-                }
-            }
-            .task {
-                if let selectedMovieID {
-                    await loadMovie(id: selectedMovieID)
-                } else {
-                    await searchMovies()
-                }
-            }
-            .onAppear {
-                playerInstanceID = UUID()
-            }
-        }
-    }
-
-    private var movieSearch: some View {
-        List {
-            Section {
-                TextField("Search movie title", text: $searchQuery)
-                    .onSubmit { Task { await searchMovies() } }
-                Button("Search") { Task { await searchMovies() } }
-                    .disabled(searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isLoading)
-            }
-
-            if isLoading {
-                Section { ProgressView("Searching TMDB…") }
-            } else if let errorMessage {
-                Section {
-                    Text(errorMessage).foregroundStyle(.secondary)
-                    Button("Try Again") { Task { await searchMovies() } }
-                }
-            } else if movies.isEmpty {
-                Section {
-                    Text("No movie matches found. Try another search, then choose the adaptation.")
-                        .foregroundStyle(.secondary)
-                }
-            } else {
-                Section("Choose the adaptation") {
-                    ForEach(movies) { movie in
-                        Button {
-                            select(movie)
-                        } label: {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(movie.title).foregroundStyle(.primary)
-                                    if let year = movie.releaseYear {
-                                        Text(year).font(.caption).foregroundStyle(.secondary)
-                                    }
-                                }
-                                Spacer()
-                                Image(systemName: "chevron.right")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.tertiary)
-                            }
-                        }
-                    }
-                }
-            }
-
-            Section {
-                Text("Movie data from TMDB. Trailers play here and are hosted by YouTube.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    private var selectedAdaptation: some View {
-        Group {
-            if let selectedMovie {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        if let video = activeTrailer {
-                            YouTubeTrailerPlayer(video: video)
-                                .aspectRatio(16 / 9, contentMode: .fit)
-                                .clipShape(RoundedRectangle(cornerRadius: 14))
-                                .accessibilityLabel("Trailer player")
-                                .id(playerInstanceID)
-                        } else {
-                            ContentUnavailableView(
-                                "No Trailer Available",
-                                systemImage: "play.rectangle",
-                                description: Text("TMDB has no YouTube trailer for this adaptation.")
-                            )
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 220)
-                            .background(.black.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
-                        }
-
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(selectedMovie.title)
-                                .font(.title2.bold())
-                            if let year = selectedMovie.releaseYear {
-                                Text(year)
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-
-                        if selectedMovie.trailers.count > 1 {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text("Choose a video")
-                                    .font(.headline)
-                                ForEach(selectedMovie.trailers) { video in
-                                    Button {
-                                        selectedTrailerKey = video.key
-                                    } label: {
-                                        HStack(spacing: 12) {
-                                            Image(systemName: video.key == activeTrailer?.key
-                                                  ? "play.circle.fill" : "play.circle")
-                                                .font(.title3)
-                                                .foregroundStyle(.tint)
-                                            VStack(alignment: .leading, spacing: 3) {
-                                                Text(video.name)
-                                                    .font(.subheadline.weight(.medium))
-                                                    .foregroundStyle(.primary)
-                                                Text(video.type)
-                                                    .font(.caption)
-                                                    .foregroundStyle(.secondary)
-                                            }
-                                            Spacer()
-                                            if video.official {
-                                                Text("Official")
-                                                    .font(.caption2.weight(.semibold))
-                                                    .foregroundStyle(.secondary)
-                                            }
-                                        }
-                                        .padding(12)
-                                        .background(.background, in: RoundedRectangle(cornerRadius: 12))
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                        }
-
-                        Button("Choose a different adaptation") {
-                            selectedMovieID = nil
-                            self.selectedMovie = nil
-                            selectedTrailerKey = nil
-                            errorMessage = nil
-                            Task { await searchMovies() }
-                        }
-                        .buttonStyle(.bordered)
-
-                        Button("Remove adaptation", role: .destructive) {
-                            library.updateAdaptationMovie(nil, for: title.id)
-                            selectedMovieID = nil
-                            self.selectedMovie = nil
-                            selectedTrailerKey = nil
-                            errorMessage = nil
-                            Task { await searchMovies() }
-                        }
-                        .buttonStyle(.bordered)
-
-                        Text("Movie data from TMDB. Video hosted by YouTube.")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding()
-                }
-            } else if isLoading {
-                ProgressView("Loading adaptation…")
-            } else if let errorMessage {
-                ContentUnavailableView {
-                    Label("Couldn’t Load Adaptation", systemImage: "exclamationmark.triangle")
-                } description: {
-                    Text(errorMessage)
-                } actions: {
-                    Button("Try Again") {
-                        guard let selectedMovieID else { return }
-                        Task { await loadMovie(id: selectedMovieID) }
-                    }
-                }
-            } else {
-                ContentUnavailableView {
-                    Label("Adaptation Not Loaded", systemImage: "film")
-                } description: {
-                    Text("Load the selected adaptation to play its trailer.")
-                } actions: {
-                    Button("Load Adaptation") {
-                        guard let selectedMovieID else { return }
-                        Task { await loadMovie(id: selectedMovieID) }
-                    }
-                }
-            }
-        }
-        .background(Color(.systemGroupedBackground))
-    }
-
-    private var activeTrailer: TMDBVideo? {
-        guard let selectedMovie else { return nil }
-        return selectedMovie.trailers.first { $0.key == selectedTrailerKey }
-            ?? selectedMovie.trailers.first
-    }
-
-    @MainActor
-    private func searchMovies() async {
-        let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return }
-        isLoading = true
-        errorMessage = nil
-        defer { isLoading = false }
-        do {
-            movies = try await TMDBTrailerProvider(apiKey: apiKey).searchMovies(query: query)
-        } catch {
-            guard !Task.isCancelled else { return }
-            errorMessage = error.localizedDescription
-        }
-    }
-
-    @MainActor
-    private func select(_ movie: TMDBMovie) {
-        library.updateAdaptationMovie(movie.id, for: title.id)
-        selectedMovieID = movie.id
-        selectedMovie = nil
-        selectedTrailerKey = nil
-        errorMessage = nil
-        Task { await loadMovie(id: movie.id) }
-    }
-
-    @MainActor
-    private func loadMovie(id: Int) async {
-        isLoading = true
-        errorMessage = nil
-        defer { isLoading = false }
-        do {
-            selectedMovie = try await TMDBTrailerProvider(apiKey: apiKey).movie(id: id)
-            selectedTrailerKey = selectedMovie?.trailers.first?.key
-        } catch {
-            guard !Task.isCancelled else { return }
-            errorMessage = error.localizedDescription
+            .aspectRatio(16/9, contentMode: .fit)
+            .padding()
+            .navigationTitle("Trailer")
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
         }
     }
 }

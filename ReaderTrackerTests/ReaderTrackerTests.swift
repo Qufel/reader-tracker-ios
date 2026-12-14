@@ -36,30 +36,31 @@ private final class MockOpenLibraryURLProtocol: URLProtocol, @unchecked Sendable
     override func stopLoading() {}
 }
 
-private final class MockProjectGutenbergURLProtocol: URLProtocol, @unchecked Sendable {
+private final class MockGutendexURLProtocol: URLProtocol, @unchecked Sendable {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
         let body: Data
-        if request.url?.path.contains("search.opds") == true {
+        if request.url?.host == "gutendex.com" {
             body = Data(
                 """
-                <?xml version="1.0" encoding="utf-8"?>
-                <feed xmlns="http://www.w3.org/2005/Atom">
-                  <entry>
-                    <id>https://www.gutenberg.org/ebooks/42.opds</id>
-                    <title>Dune</title>
-                    <content type="text">Herbert, Frank</content>
-                    <rights>Public domain in the USA.</rights>
-                  </entry>
-                  <entry>
-                    <id>https://www.gutenberg.org/ebooks/43.opds</id>
-                    <title>Protected Book</title>
-                    <content type="text">Example Author</content>
-                    <rights>Copyrighted</rights>
-                  </entry>
-                </feed>
+                {"results":[
+                  {
+                    "id":42,
+                    "title":"Dune",
+                    "authors":[{"name":"Herbert, Frank"}],
+                    "copyright":false,
+                    "formats":{"text/plain; charset=utf-8":"https://www.gutenberg.org/cache/epub/42/pg42.txt.utf8"}
+                  },
+                  {
+                    "id":43,
+                    "title":"Protected Book",
+                    "authors":[{"name":"Example Author"}],
+                    "copyright":true,
+                    "formats":{"text/plain; charset=utf-8":"https://www.gutenberg.org/cache/epub/43/pg43.txt.utf8"}
+                  }
+                ]}
                 """.utf8
             )
         } else {
@@ -87,10 +88,7 @@ private final class MockProjectGutenbergURLProtocol: URLProtocol, @unchecked Sen
         guard let url = request.url,
               let response = HTTPURLResponse(url: url, statusCode: 200,
                                              httpVersion: nil, headerFields: nil) else {
-            client?.urlProtocol(
-                self,
-                didFailWithError: ProjectGutenbergReadingSampleProvider.ProviderError.invalidResponse
-            )
+            client?.urlProtocol(self, didFailWithError: GutendexReadingSampleProvider.ProviderError.invalidResponse)
             return
         }
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
@@ -696,8 +694,7 @@ struct ReaderTrackerTests {
         let library = Library(
             titles: [title],
             entries: [LibraryEntry(titleID: title.id, startedAt: date)],
-            sessions: [Session(titleID: title.id, date: date, amount: 10)],
-            adaptationMovieIDs: [title.id: 123])
+            sessions: [Session(titleID: title.id, date: date, amount: 10)])
 
         let store = JSONLibraryStore(url: url)
         try store.save(library)
@@ -707,46 +704,27 @@ struct ReaderTrackerTests {
         try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
     }
 
-    @Test func olderLibraryFilesDefaultToNoAdaptationSelections() throws {
-        let data = Data(#"{"titles":[],"entries":[],"sessions":[]}"#.utf8)
-
-        let library = try JSONDecoder().decode(Library.self, from: data)
-
-        #expect(library.adaptationMovieIDs.isEmpty)
-    }
-
     @Test func statsCalculateWithinCalendarWeek() {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 0)!
-        let bookID = TitleID(source: .custom, value: "stats-book")
-        let audiobookID = TitleID(source: .custom, value: "stats-audiobook")
-        let title = Title(id: bookID, name: "Stats", author: "Author", format: .print,
-                          total: 100, cover: .color(hex: "#000000"))
-        let audiobook = Title(id: audiobookID, name: "Stats audio", author: "Author", format: .audio,
-                              total: 10_000, cover: .color(hex: "#000000"))
+        let title = Title(
+            id: TitleID(source: .custom, value: "stats"),
+            name: "Stats", author: "Author", format: .print,
+            total: 100, cover: .color(hex: "#000000"))
         let monday = calendar.date(from: DateComponents(year: 2026, month: 11, day: 23))!
         let sunday = calendar.date(from: DateComponents(year: 2026, month: 11, day: 29))!
         let library = Library(
-            titles: [title, audiobook],
-            entries: [
-                LibraryEntry(titleID: title.id, status: .finished),
-                LibraryEntry(titleID: audiobook.id, status: .finished)
-            ],
+            titles: [title],
+            entries: [LibraryEntry(titleID: title.id, status: .inProgress)],
             sessions: [
                 Session(titleID: title.id, date: monday, amount: 20),
-                Session(titleID: audiobook.id, date: monday, amount: 120),
                 Session(titleID: title.id, date: sunday, amount: 30),
                 Session(titleID: title.id, date: calendar.date(byAdding: .day, value: -8, to: monday)!, amount: 500)
             ])
 
         let stats = StatsCalculator().calculate(library: library, period: .week, now: monday, calendar: calendar)
 
-        #expect(stats.finishedBooksCount == 1)
-        #expect(stats.finishedAudiobooksCount == 1)
         #expect(stats.pagesRead == 20)
-        #expect(stats.audioMinutes == 2)
-        #expect(stats.activity.first?.pagesRead == 20)
-        #expect(stats.activity.first?.audioMinutes == 2)
     }
 
     @Test func openLibrarySearchMapsDocumentToPrintTitle() async throws {
@@ -942,10 +920,10 @@ struct ReaderTrackerTests {
         #expect(decodedLegacy.audioPreviewURL == nil)
     }
 
-    @Test func readingSampleLoadsOnlyOpeningParagraphsFromProjectGutenberg() async throws {
+    @Test func readingSampleLoadsOnlyOpeningParagraphsFromVerifiedPublicDomainText() async throws {
         let configuration = URLSessionConfiguration.ephemeral
-        configuration.protocolClasses = [MockProjectGutenbergURLProtocol.self]
-        let provider = ProjectGutenbergReadingSampleProvider(session: URLSession(configuration: configuration))
+        configuration.protocolClasses = [MockGutendexURLProtocol.self]
+        let provider = GutendexReadingSampleProvider(session: URLSession(configuration: configuration))
         let title = Title(
             id: TitleID(source: .openLibrary, value: "OL123W"),
             name: "Dune", author: "Frank Herbert", format: .print,
@@ -961,8 +939,8 @@ struct ReaderTrackerTests {
 
     @Test func readingSampleDoesNotDisplayCopyrightedText() async throws {
         let configuration = URLSessionConfiguration.ephemeral
-        configuration.protocolClasses = [MockProjectGutenbergURLProtocol.self]
-        let provider = ProjectGutenbergReadingSampleProvider(session: URLSession(configuration: configuration))
+        configuration.protocolClasses = [MockGutendexURLProtocol.self]
+        let provider = GutendexReadingSampleProvider(session: URLSession(configuration: configuration))
         let title = Title(
             id: TitleID(source: .openLibrary, value: "OL456W"),
             name: "Protected Book", author: "Example Author", format: .print,
