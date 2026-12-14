@@ -411,7 +411,7 @@ public struct LibriVoxDurationProvider {
 
     public func search(query: String) async throws -> [LibriVoxAudiobook] {
         let records = try await fetchRecords(query: query)
-        return records.compactMap { record in
+        return records.compactMap { record -> LibriVoxAudiobook? in
             guard let title = record.title, !title.isEmpty else { return nil }
             return LibriVoxAudiobook(
                 catalogID: record.catalogID,
